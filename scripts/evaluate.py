@@ -42,9 +42,22 @@ T5_START = "T5-small, first 512 tokens only"
 T5_WHOLE = "T5-small, whole paper (what the app does)"
 
 
+def get(client: httpx.Client, url: str, **params: str | int) -> httpx.Response:
+    """GET with retries: Europe PMC is often slow. Never skips a paper silently."""
+    for attempt in range(6):
+        try:
+            response = client.get(url, params=params)
+            if response.status_code < 500 and response.status_code != 429:
+                return response
+        except httpx.TransportError as exc:
+            print(f"{url}: {exc!r}")
+        time.sleep(2**attempt)
+    raise SystemExit(f"{url} did not answer")
+
+
 def load_paper(client: httpx.Client, pmcid: str) -> tuple[str, str] | None:
     """Return (abstract, body), or None if the article has no full text."""
-    response = client.get(f"{API}/{pmcid}/fullTextXML")
+    response = get(client, f"{API}/{pmcid}/fullTextXML")
     if response.status_code != 200:
         return None
     soup = BeautifulSoup(response.text, "html.parser")
@@ -67,14 +80,13 @@ def load_paper(client: httpx.Client, pmcid: str) -> tuple[str, str] | None:
 
 def select_papers(client: httpx.Client) -> list[dict[str, str]]:
     """Take one week of PLOS ONE, sort by id, keep the first 30 research papers."""
-    response = client.get(
+    response = get(
+        client,
         f"{API}/search",
-        params={
-            "query": QUERY,
-            "format": "json",
-            "resultType": "core",
-            "pageSize": 200,
-        },
+        query=QUERY,
+        format="json",
+        resultType="core",
+        pageSize=200,
     ).raise_for_status()
     results = response.json()["resultList"]["result"]
     papers = []
@@ -118,6 +130,7 @@ def main() -> None:
     client = httpx.Client(timeout=60, follow_redirects=True)
     if not PAPERS.exists():
         PAPERS.write_text(json.dumps(select_papers(client), indent=2) + "\n")
+        print(PAPERS.read_text())
     papers = json.loads(PAPERS.read_text())
 
     model = t5.load()

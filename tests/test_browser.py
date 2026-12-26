@@ -19,6 +19,71 @@ MODEL = os.getenv("BROWSER_MODEL", "deepseek")
 SCREENSHOTS = os.getenv("SCREENSHOT_DIR")
 SUMMARY_TIMEOUT_MS = 180_000
 
+# Finds what a person would call broken: text or controls off the screen, controls on
+# top of each other, and text too faint to read (WCAG AA contrast).
+LAYOUT_PROBLEMS = """() => {
+    const problems = [];
+    const shown = element => element.checkVisibility({visibilityProperty: true})
+        && !element.closest('.sr-only, option, canvas')
+        && element.getBoundingClientRect().width > 1;
+    const name = element => element.tagName.toLowerCase() + ' "'
+        + (element.id || element.textContent.trim().slice(0, 40)) + '"';
+
+    const rgba = color => {
+        const [r, g, b, a = 1] = color.match(/[\\d.]+/g).map(Number);
+        return [r, g, b, a];
+    };
+    const over = (top, below) =>
+        [0, 1, 2].map(i => top[i] * top[3] + below[i] * (1 - top[3]));
+    const background = element => {
+        if (!element) return [15, 18, 23];
+        const color = rgba(getComputedStyle(element).backgroundColor);
+        return color[3] === 1
+            ? color.slice(0, 3)
+            : over(color, background(element.parentElement));
+    };
+    const luminance = color => {
+        const [r, g, b] = color.map(value => {
+            value /= 255;
+            return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    for (const element of document.body.querySelectorAll('*')) {
+        const hasText = Array.from(element.childNodes).some(
+            node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+        if (!hasText || !shown(element)) continue;
+        const box = element.getBoundingClientRect();
+        if (box.left < -1 || box.right > innerWidth + 1) {
+            problems.push(name(element) + ' runs off the screen');
+        }
+        const style = getComputedStyle(element);
+        const below = background(element);
+        const [light, dark] = [luminance(over(rgba(style.color), below)), luminance(below)]
+            .sort((a, b) => b - a);
+        const ratio = (light + 0.05) / (dark + 0.05);
+        const size = parseFloat(style.fontSize);
+        const large = size >= 24 || (size >= 18.66 && style.fontWeight >= 700);
+        if (ratio < (large ? 3 : 4.5) && !element.disabled) {
+            problems.push(name(element) + ' has contrast ' + ratio.toFixed(1));
+        }
+    }
+
+    const controls = Array.from(
+        document.querySelectorAll('button, a, input, select, textarea')).filter(shown);
+    controls.forEach((first, index) => controls.slice(index + 1).forEach(second => {
+        if (first.contains(second) || second.contains(first)) return;
+        const [a, b] = [first.getBoundingClientRect(), second.getBoundingClientRect()];
+        const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (width > 2 && height > 2) {
+            problems.push(name(first) + ' overlaps ' + name(second));
+        }
+    }));
+    return problems;
+}"""
+
 
 @pytest.fixture(scope="module")
 def browser():
@@ -49,6 +114,9 @@ def test_every_page(browser, together, tmp_path, name, width, height):
         )
         if overflow > 0:
             problems.append(f"{label}: {overflow}px wider than the screen")
+        if label != "docs":  # that page is Swagger UI's own
+            found = page.evaluate(LAYOUT_PROBLEMS)
+            problems.extend(f"{label}: {problem}" for problem in found)
 
     with running_app() as url:
         page = browser.new_context(
@@ -67,7 +135,7 @@ def test_every_page(browser, together, tmp_path, name, width, height):
         check(page, "home")
 
         # Pasted text, evidence, export
-        page.click("text=Text")
+        page.click(".tab-button[data-source=text]")
         page.fill("#text", PAPER.read_text())
         page.select_option("#model_type", MODEL)
         page.click("button[type=submit]")
@@ -93,7 +161,8 @@ def test_every_page(browser, together, tmp_path, name, width, height):
         page.fill("#url", "http://169.254.169.254/latest/meta-data/")
         page.click("button[type=submit]")
         expect(page.locator("#error-message")).to_contain_text("not allowed")
-        problems = [p for p in problems if "400 (Bad Request)" not in p]
+        # Chrome logs any 400 as an error. This one is what the test asked for.
+        problems[:] = [p for p in problems if "400 (Bad Request)" not in p]
         page.click(".tab-button[data-source=history]")
         expect(page.locator("#history-list .summary-card")).to_have_count(2)
 

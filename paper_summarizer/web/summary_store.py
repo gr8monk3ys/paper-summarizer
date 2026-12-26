@@ -14,6 +14,8 @@ def save_summary(engine: Any, record: Summary, source_text: str) -> Summary:
     """Save a summary and the text it was made from."""
     # PostgreSQL text columns cannot hold NUL characters, which some PDFs contain.
     source_text = source_text.replace("\x00", "")
+    record.summary = record.summary.replace("\x00", "")
+    record.title = record.title and record.title.replace("\x00", "")
     with get_session(engine) as session:
         session.add(record)
         session.flush()

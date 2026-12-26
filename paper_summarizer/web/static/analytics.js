@@ -1,3 +1,6 @@
+// Chart.js draws dark grey text by default, which is unreadable on these panels.
+Chart.defaults.color = '#97a0b0';
+
 async function fetchAnalytics() {
     try {
         const response = await authFetch('/api/analytics');

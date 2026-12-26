@@ -1,6 +1,7 @@
 /* Modernized UI theme */
 
 :root {
+    color-scheme: dark;
     --bg: #0f1217;
     --bg-accent: #131a24;
     --surface: #171f2b;
@@ -167,6 +168,16 @@ body.app-shell {
     background: rgba(15, 18, 23, 0.5);
     color: var(--text);
     transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+/* Tailwind's grey 500 is too dim to read on these dark panels. */
+.text-gray-500 {
+    color: var(--muted);
+}
+
+.form-input option {
+    background: var(--surface);
+    color: var(--text);
 }
 
 .form-textarea {

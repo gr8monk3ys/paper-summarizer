@@ -40,7 +40,9 @@ class T5:
 
     def count(self, text: str) -> int:
         """Number of tokens the model sees for `text`."""
-        return len(self._tokenizer.tokenize(text))
+        # verbose=False: counting a whole paper is fine, only feeding it in is not.
+        encoded = self._tokenizer(text, add_special_tokens=False, verbose=False)
+        return len(encoded["input_ids"])
 
     def generate(self, texts: list[str], max_tokens: int) -> list[str]:
         """Summarize each text in at most `max_tokens` tokens."""
