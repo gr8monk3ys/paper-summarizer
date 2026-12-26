@@ -36,7 +36,8 @@ def site(monkeypatch):
             site.hits.append((self.path, self.headers["Host"], address))
             if self.path == "/redirect":
                 self.send_response(302)
-                self.send_header("Location", site.redirect_to)
+                if site.redirect_to is not None:
+                    self.send_header("Location", site.redirect_to)
                 self.end_headers()
             elif self.path == "/huge":
                 self.send_response(200)
@@ -173,6 +174,12 @@ def test_time_limit_covers_a_slow_drip(site, monkeypatch):
 def test_redirect_loop(site):
     site.redirect_to = "/redirect"
     with pytest.raises(ValueError, match="Too many redirects"):
+        fetch(f"http://public.test:{site.port}/redirect")
+
+
+def test_redirect_that_names_no_address(site):
+    site.redirect_to = None
+    with pytest.raises(ValueError, match="HTTP 302"):
         fetch(f"http://public.test:{site.port}/redirect")
 
 

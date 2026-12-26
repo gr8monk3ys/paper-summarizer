@@ -200,6 +200,7 @@ body.app-shell {
     padding: 0.7rem 1.6rem;
     border-radius: 999px;
     font-weight: 600;
+    white-space: nowrap;
     background: var(--accent);
     color: #1b0f0b;
     transition: transform 150ms ease, box-shadow 150ms ease;

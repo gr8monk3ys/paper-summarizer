@@ -20,7 +20,8 @@ SCREENSHOTS = os.getenv("SCREENSHOT_DIR")
 SUMMARY_TIMEOUT_MS = 180_000
 
 # Finds what a person would call broken: text or controls off the screen, controls on
-# top of each other, and text too faint to read (WCAG AA contrast).
+# top of each other or sticking out of their panel, wrapped button labels, centered
+# text in a box that is not centered, and text too faint to read (WCAG AA contrast).
 LAYOUT_PROBLEMS = """() => {
     const problems = [];
     const shown = element => element.checkVisibility({visibilityProperty: true})
@@ -59,6 +60,12 @@ LAYOUT_PROBLEMS = """() => {
             problems.push(name(element) + ' runs off the screen');
         }
         const style = getComputedStyle(element);
+        if (element.tagName === 'P' && style.textAlign === 'center') {
+            const parent = element.parentElement.getBoundingClientRect();
+            if (Math.abs(box.left - parent.left - (parent.right - box.right)) > 2) {
+                problems.push(name(element) + ' is not centered');
+            }
+        }
         const below = background(element);
         const [light, dark] = [luminance(over(rgba(style.color), below)), luminance(below)]
             .sort((a, b) => b - a);
@@ -72,6 +79,20 @@ LAYOUT_PROBLEMS = """() => {
 
     const controls = Array.from(
         document.querySelectorAll('button, a, input, select, textarea')).filter(shown);
+    for (const control of controls) {
+        const panel = control.closest('.panel-shell');
+        if (panel && control.getBoundingClientRect().right
+            > panel.getBoundingClientRect().right) {
+            problems.push(name(control) + ' sticks out of its panel');
+        }
+        if (control.matches('.submit-button, .quiet-button')) {
+            const label = document.createRange();
+            label.selectNodeContents(control);
+            if (label.getClientRects().length > 1) {
+                problems.push(name(control) + ' has a wrapped label');
+            }
+        }
+    }
     controls.forEach((first, index) => controls.slice(index + 1).forEach(second => {
         if (first.contains(second) || second.contains(first)) return;
         const [a, b] = [first.getBoundingClientRect(), second.getBoundingClientRect()];

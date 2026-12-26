@@ -120,7 +120,7 @@ async def _fetch(url: str) -> Page:
             )
             response = await client.send(request, stream=True)
             try:
-                if response.is_redirect:
+                if response.has_redirect_location:
                     current = current.join(response.headers["location"])
                     continue
                 if response.status_code != 200:
