@@ -7,6 +7,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 
+from starlette.concurrency import run_in_threadpool
+
 from paper_summarizer.core.summarizer import PaperSummarizer, ModelProvider
 from paper_summarizer.web.config import load_settings
 from paper_summarizer.web.deps import TEMPLATES_DIR
@@ -68,16 +70,24 @@ def synthesis(request: Request) -> HTMLResponse:
     return _render(request, "synthesis.html", "synthesis")
 
 
+@router.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+def docs(request: Request) -> HTMLResponse:
+    """Render the interactive API documentation."""
+    return templates.TemplateResponse(request, "docs.html", {})
+
+
 @router.get("/health", response_class=JSONResponse)
 async def health(request: Request) -> JSONResponse:
     """Check database and Redis connectivity."""
     result: dict[str, str] = {"status": "healthy"}
 
     # Database check
-    try:
-        engine = request.app.state.engine
-        with engine.connect() as conn:
+    def ping_database() -> None:
+        with request.app.state.engine.connect() as conn:
             conn.execute(text("SELECT 1"))
+
+    try:
+        await run_in_threadpool(ping_database)
         result["database"] = "ok"
     except Exception:
         result["database"] = "error"
@@ -101,27 +111,18 @@ async def health(request: Request) -> JSONResponse:
 @router.get("/models", response_class=JSONResponse, tags=["meta"])
 def get_models() -> JSONResponse:
     """Get available models."""
-    settings = load_settings()
-    summarizer = PaperSummarizer(
-        provider=(
-            ModelProvider.TOGETHER_AI
-            if not settings.get("LOCAL_MODELS_ENABLED", True)
-            else ModelProvider.LOCAL
-        )
-    )
-    models = summarizer.get_available_models()
+    local_enabled = load_settings().get("LOCAL_MODELS_ENABLED", True)
 
-    grouped = {}
-    for model in models:
-        if model["provider"] == ModelProvider.LOCAL.value and not settings.get(
-            "LOCAL_MODELS_ENABLED", True
-        ):
+    grouped: dict[str, list[dict]] = {}
+    for model in PaperSummarizer.get_available_models():
+        if model["provider"] == ModelProvider.LOCAL.value and not local_enabled:
             continue
         grouped.setdefault(model["provider"], []).append(
             {
                 "id": model["name"],
                 "name": model["name"].replace("-", " ").title(),
                 "description": model["description"],
+                "available": model["available"],
             }
         )
     return JSONResponse(grouped)

@@ -2,26 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
+from typing import Any
 
+from arq.connections import RedisSettings
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from paper_summarizer.core.summarizer import ModelProvider, ModelType, PaperSummarizer
+from paper_summarizer.core.text import url_text
 from paper_summarizer.web.config import load_settings
 from paper_summarizer.web.db import create_db_engine, get_session
 from paper_summarizer.web.models import Job, JobStatus, Summary
 from paper_summarizer.web.job_helpers import complete_job, resolve_summary_options
+from paper_summarizer.web.summary_store import save_summary
 from paper_summarizer.web.validation import validate_url
 
 logger = logging.getLogger(__name__)
 
 
-async def run_summary_job(ctx, job_id: str) -> None:
-    engine = ctx["engine"]
-    settings = ctx["settings"]
+async def run_summary_job(ctx: dict[str, Any], job_id: str) -> None:
+    """Run one queued summary. The work blocks, so it gets a thread."""
+    await asyncio.to_thread(_process, ctx["engine"], ctx["settings"], job_id)
 
+
+def _process(engine: Any, settings: dict[str, Any], job_id: str) -> None:
     with get_session(engine) as session:
         job = session.get(Job, job_id)
         if not job or job.status not in {JobStatus.QUEUED, JobStatus.RUNNING}:
@@ -52,21 +60,20 @@ async def run_summary_job(ctx, job_id: str) -> None:
             if not url:
                 raise ValueError("URL is required")
             validate_url(url)
-            summary = summarizer.summarize_from_url(url, num_sentences)
+            source_text = url_text(url)
             title = url
             source_value = url
         elif source_type == "text":
             text = payload.get("text")
             if not text:
                 raise ValueError("Text is required")
-            summary = summarizer.summarize(text, num_sentences, keep_citations)
+            source_text = text
             title = text.strip().splitlines()[0][:80] if text.strip() else None
             source_value = None
         else:
             raise ValueError("Unsupported source type for background jobs")
 
-        if summary is None:
-            raise ValueError("Failed to generate summary")
+        summary = summarizer.summarize(source_text, num_sentences, keep_citations)
 
         summary_record = Summary(
             user_id=job.user_id,
@@ -79,11 +86,8 @@ async def run_summary_job(ctx, job_id: str) -> None:
             num_sentences=num_sentences,
         )
 
+        summary_record = save_summary(engine, summary_record, source_text)
         with get_session(engine) as session:
-            session.add(summary_record)
-            session.commit()
-            session.refresh(summary_record)
-
             job = session.get(Job, job_id)
             if job:
                 result_payload = json.dumps(
@@ -116,19 +120,26 @@ async def run_summary_job(ctx, job_id: str) -> None:
                 complete_job(session, job, error=str(exc))
 
 
-async def startup(ctx) -> None:
+async def startup(ctx: dict[str, Any]) -> None:
     settings = load_settings()
     engine = create_db_engine(settings["DATABASE_URL"])
     ctx["settings"] = settings
     ctx["engine"] = engine
 
 
-async def shutdown(ctx) -> None:
+async def shutdown(ctx: dict[str, Any]) -> None:
     ctx.clear()
 
 
 class WorkerSettings:
     functions = [run_summary_job]
+    # Without this arq looks for Redis on localhost, whatever REDIS_URL says.
+    redis_settings = RedisSettings.from_dsn(
+        os.getenv("REDIS_URL") or "redis://localhost:6379/0"
+    )
     on_startup = startup
     on_shutdown = shutdown
-    cron_jobs = []
+    cron_jobs: list[Any] = []
+    # T5 on a long paper takes minutes on a CPU; arq's default limit is five.
+    job_timeout = 1800
+    max_jobs = 2

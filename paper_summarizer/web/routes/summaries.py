@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
+import anyio
 from fastapi import (
     APIRouter,
     Depends,
@@ -17,25 +17,30 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import JSONResponse
-from sqlmodel import delete, func, select
+from sqlmodel import col, delete, func, select
 
 from paper_summarizer.core.summarizer import PaperSummarizer, ModelType, ModelProvider
+from paper_summarizer.core.text import read_document, url_text
 from paper_summarizer.web.auth import get_current_user
 from paper_summarizer.web.db import get_session
 from paper_summarizer.web.deps import _get_settings, _get_engine, _allowed_file
+from paper_summarizer.web.job_helpers import http_error, resolve_summary_options
 from paper_summarizer.web.models import (
     Job,
     Summary,
-    SummaryEvidence,
+    SummarySource,
     User,
     UserSettings,
 )
+from paper_summarizer.web.summary_store import delete_summaries, save_summary
 from paper_summarizer.web.validation import validate_upload, validate_url
 from paper_summarizer.web.schemas import (
     ExportSummariesResponse,
+    ExportSummaryItem,
     ModelInfo,
     StorageUsageResponse,
     SummaryDetailResponse,
+    SummaryListItem,
     SummaryListResponse,
     SummaryResponse,
     UserSettingsResponse,
@@ -52,111 +57,84 @@ async def summarize(
     num_sentences: int | None = Form(None),
     model_type: str | None = Form(None),
     provider: str | None = Form(None),
-    keep_citations: str = Form("false"),
+    keep_citations: bool = Form(False),
     url: str | None = Form(None),
     text: str | None = Form(None),
     file: UploadFile | None = File(None),
     current_user: User = Depends(get_current_user),
 ) -> SummaryResponse:
-    """Handle summarization requests."""
+    """Summarize a URL, pasted text or an uploaded file."""
     settings = _get_settings(request)
-    num_sentences = num_sentences or settings["DEFAULT_NUM_SENTENCES"]
-    model_type = model_type or settings["DEFAULT_MODEL"]
-    provider = provider or settings["DEFAULT_PROVIDER"]
-    keep_citations_flag = keep_citations.lower() == "true"
-    if provider == ModelProvider.LOCAL.value and not settings.get(
-        "LOCAL_MODELS_ENABLED", True
-    ):
-        raise HTTPException(status_code=400, detail="Local models are disabled")
+    engine = _get_engine(request)
+    filename = Path(file.filename).name if file and file.filename else ""
+    contents = await file.read() if file else b""
 
-    if (
-        num_sentences < settings["MIN_SENTENCES"]
-        or num_sentences > settings["MAX_SENTENCES"]
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail=f'Number of sentences must be between {settings["MIN_SENTENCES"]} and {settings["MAX_SENTENCES"]}',
-        )
-
-    try:
-        summarizer = PaperSummarizer(
-            model_type=ModelType(model_type),
-            provider=ModelProvider(provider),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if source_type == "url":
-        if not url:
-            raise HTTPException(status_code=400, detail="URL is required")
-        validate_url(url)
-        try:
-            summary = summarizer.summarize_from_url(url, num_sentences)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    elif source_type == "text":
-        if not text:
-            raise HTTPException(status_code=400, detail="Text is required")
-        try:
-            summary = summarizer.summarize(text, num_sentences, keep_citations_flag)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    elif source_type == "file":
-        if not file or not file.filename:
-            raise HTTPException(status_code=400, detail="No file provided")
-        if not _allowed_file(file.filename, settings):
-            raise HTTPException(status_code=400, detail="File type not allowed")
-
-        filename = Path(file.filename).name
-        filepath = settings["UPLOAD_FOLDER"] / filename
-        contents = await file.read()
-        validate_upload(contents, filename, settings)
-        filepath.write_bytes(contents)
-        try:
-            summary = summarizer.summarize_from_file(
-                str(filepath), num_sentences, keep_citations_flag
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        finally:
-            if filepath.exists():
-                filepath.unlink()
-    else:
+    def load_source() -> tuple[str, str | None, str | None]:
+        """Return the text to summarize, a title and where it came from."""
+        if source_type == "url":
+            if not url:
+                raise HTTPException(status_code=400, detail="URL is required")
+            validate_url(url)
+            return url_text(url), url, url
+        if source_type == "text":
+            if not text or not text.strip():
+                raise HTTPException(status_code=400, detail="Text is required")
+            return text, text.strip().splitlines()[0][:80], None
+        if source_type == "file":
+            if not filename:
+                raise HTTPException(status_code=400, detail="No file provided")
+            if not _allowed_file(filename, settings):
+                raise HTTPException(status_code=400, detail="File type not allowed")
+            validate_upload(contents, filename, settings)
+            return read_document(filename, contents), Path(filename).stem, filename
         raise HTTPException(status_code=400, detail="Invalid source type")
 
-    if summary is None:
-        raise HTTPException(status_code=500, detail="Failed to generate summary")
+    def work() -> Summary:
+        options = resolve_summary_options(
+            {
+                "num_sentences": num_sentences,
+                "model_type": model_type,
+                "provider": provider,
+                "keep_citations": keep_citations,
+            },
+            settings,
+        )
+        summarizer = PaperSummarizer(
+            model_type=ModelType(options.model_type),
+            provider=ModelProvider(options.provider),
+        )
+        source_text, title, source_value = load_source()
+        summary = summarizer.summarize(
+            source_text, options.num_sentences, options.keep_citations
+        )
+        return save_summary(
+            engine,
+            Summary(
+                user_id=current_user.id,
+                title=title,
+                source_type=source_type,
+                source_value=source_value,
+                summary=summary,
+                model_type=options.model_type,
+                provider=options.provider,
+                num_sentences=options.num_sentences,
+            ),
+            source_text,
+        )
 
-    title = None
-    if source_type == "url" and url:
-        title = url
-    elif source_type == "file" and file and file.filename:
-        title = Path(file.filename).stem
-    elif source_type == "text" and text:
-        title = text.strip().splitlines()[0][:80] if text.strip() else None
-
-    summary_record = Summary(
-        user_id=current_user.id,
-        title=title,
-        source_type=source_type,
-        source_value=url if source_type == "url" else (file.filename if file else None),
-        summary=summary,
-        model_type=model_type,
-        provider=provider,
-        num_sentences=num_sentences,
-    )
-
-    engine = _get_engine(request)
-    with get_session(engine) as session:
-        session.add(summary_record)
-        session.commit()
-        session.refresh(summary_record)
+    # Downloads, PDF parsing and the model all block, so they run off the event loop.
+    try:
+        record = await anyio.to_thread.run_sync(
+            work, limiter=request.app.state.summary_limiter
+        )
+    except ValueError as exc:
+        raise http_error(exc) from exc
 
     return SummaryResponse(
-        summary=summary_record.summary,
-        model_info=ModelInfo(type=model_type, provider=provider),
-        summary_id=summary_record.id,
-        created_at=summary_record.created_at,
+        summary=record.summary,
+        model_info=ModelInfo(type=record.model_type, provider=record.provider),
+        summary_id=record.id,
+        created_at=record.created_at,
     )
 
 
@@ -199,7 +177,7 @@ def save_settings(
     ):
         raise HTTPException(
             status_code=400,
-            detail=f'Summary length must be between {settings["MIN_SENTENCES"]} and {settings["MAX_SENTENCES"]}',
+            detail=f"Summary length must be between {settings['MIN_SENTENCES']} and {settings['MAX_SENTENCES']}",
         )
 
     if payload.citationHandling not in {"keep", "remove"}:
@@ -250,8 +228,15 @@ def get_storage_usage(
         rows = session.exec(
             select(Summary.summary).where(Summary.user_id == current_user.id)
         ).all()
+        source_length = session.exec(
+            select(func.sum(func.length(SummarySource.text)))
+            .join(Summary, col(Summary.id) == col(SummarySource.summary_id))
+            .where(Summary.user_id == current_user.id)
+        ).one()
 
-    used_bytes = sum(len((value or "").encode("utf-8")) for value in rows)
+    # Source text is counted in characters: close enough for a usage bar.
+    used_bytes = sum(len(value.encode("utf-8")) for value in rows)
+    used_bytes += source_length or 0
     summary_count = len(rows)
     used_percent = int((used_bytes / max_bytes) * 100) if max_bytes > 0 else 0
     return StorageUsageResponse(
@@ -271,12 +256,8 @@ def clear_data(
         summary_ids = session.exec(
             select(Summary.id).where(Summary.user_id == current_user.id)
         ).all()
-        for summary_id in summary_ids:
-            session.exec(
-                delete(SummaryEvidence).where(SummaryEvidence.summary_id == summary_id)
-            )
-        session.exec(delete(Summary).where(Summary.user_id == current_user.id))
-        session.exec(delete(Job).where(Job.user_id == current_user.id))
+        delete_summaries(session, list(summary_ids))
+        session.exec(delete(Job).where(col(Job.user_id) == current_user.id))
         session.commit()
 
     return JSONResponse({"status": "cleared"})
@@ -299,7 +280,7 @@ def get_analytics(
         model_rows = session.exec(
             select(Summary.model_type, func.count())
             .where(Summary.user_id == current_user.id)
-            .group_by(Summary.model_type)
+            .group_by(col(Summary.model_type))
         ).all()
         model_usage = {row[0]: row[1] for row in model_rows}
 
@@ -307,7 +288,7 @@ def get_analytics(
         length_rows = session.exec(
             select(Summary.num_sentences, func.count())
             .where(Summary.user_id == current_user.id)
-            .group_by(Summary.num_sentences)
+            .group_by(col(Summary.num_sentences))
         ).all()
         length_distribution = {str(row[0]): row[1] for row in length_rows}
 
@@ -355,19 +336,19 @@ def list_summaries(
         rows = session.exec(
             select(Summary)
             .where(Summary.user_id == current_user.id)
-            .order_by(Summary.created_at.desc())
+            .order_by(col(Summary.created_at).desc())
             .offset(offset)
             .limit(limit)
         ).all()
 
     return SummaryListResponse(
         items=[
-            {
-                "id": row.id,
-                "title": row.title,
-                "summary": row.summary,
-                "created_at": row.created_at,
-            }
+            SummaryListItem(
+                id=row.id,
+                title=row.title,
+                summary=row.summary,
+                created_at=row.created_at,
+            )
             for row in rows
         ],
         total=total,
@@ -395,24 +376,24 @@ def export_summaries(
         rows = session.exec(
             select(Summary)
             .where(Summary.user_id == current_user.id)
-            .order_by(Summary.created_at.desc())
+            .order_by(col(Summary.created_at).desc())
             .offset(offset)
             .limit(limit)
         ).all()
 
     return ExportSummariesResponse(
         items=[
-            {
-                "id": row.id,
-                "title": row.title,
-                "summary": row.summary,
-                "source_type": row.source_type,
-                "source_value": row.source_value,
-                "model_type": row.model_type,
-                "provider": row.provider,
-                "num_sentences": row.num_sentences,
-                "created_at": row.created_at,
-            }
+            ExportSummaryItem(
+                id=row.id,
+                title=row.title,
+                summary=row.summary,
+                source_type=row.source_type,
+                source_value=row.source_value,
+                model_type=row.model_type,
+                provider=row.provider,
+                num_sentences=row.num_sentences,
+                created_at=row.created_at,
+            )
             for row in rows
         ],
         total=total,
@@ -458,7 +439,7 @@ def delete_summary(
         row = session.get(Summary, summary_id)
         if not row or row.user_id != current_user.id:
             raise HTTPException(status_code=404, detail="Summary not found")
-        session.delete(row)
+        delete_summaries(session, [summary_id])
         session.commit()
     return JSONResponse({"status": "deleted"})
 

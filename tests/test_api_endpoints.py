@@ -3,7 +3,6 @@
 import os
 import pytest
 import tempfile
-from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 from fastapi.testclient import TestClient
@@ -19,14 +18,15 @@ from tests.config import TEST_CONFIG, TEST_DATA
 
 @pytest.fixture(autouse=True)
 def setup_test_env():
-    os.environ["TESTING"] = "true"
     os.environ["TOGETHER_API_KEY"] = "test_key"
+    # A closed port: no test can reach the real service by accident.
+    os.environ["TOGETHER_BASE_URL"] = "http://127.0.0.1:9/v1"
     with tempfile.TemporaryDirectory() as temp_dir:
         TEST_CONFIG["UPLOAD_FOLDER"] = temp_dir
         TEST_CONFIG["DATABASE_URL"] = f"sqlite:///{temp_dir}/test.db"
         yield
-    os.environ.pop("TESTING", None)
     os.environ.pop("TOGETHER_API_KEY", None)
+    os.environ.pop("TOGETHER_BASE_URL", None)
 
 
 @pytest.fixture
@@ -63,7 +63,7 @@ def _create_summary(client, auth_headers):
                 "source_type": "text",
                 "text": TEST_DATA["sample_text"],
                 "num_sentences": 5,
-                "model_type": "t5-small",
+                "model_type": "deepseek",
                 "provider": "together_ai",
             },
             headers=auth_headers,
@@ -360,7 +360,7 @@ class TestSummaryCRUD:
         assert data["id"] == summary_id
         assert data["summary"] == TEST_DATA["sample_summary"]
         assert data["source_type"] == "text"
-        assert data["model_type"] == "t5-small"
+        assert data["model_type"] == "deepseek"
         assert data["provider"] == "together_ai"
         assert data["num_sentences"] == 5
 
@@ -475,7 +475,7 @@ class TestSummaryCRUD:
 class TestSettingsAndStorage:
     def test_settings_roundtrip(self, client, auth_headers):
         update_payload = {
-            "defaultModel": "deepseek-r1",
+            "defaultModel": "deepseek",
             "summaryLength": 7,
             "citationHandling": "keep",
             "autoSave": False,

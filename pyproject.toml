@@ -22,17 +22,12 @@ dependencies = [
     "beautifulsoup4>=4.9.3",
     "httpx>=0.27.0",
     "pypdf>=4.0.0",
-    "python-docx>=0.8.11",
-    "together>=0.2.0",
     "email-validator>=2.0.0",
 ]
 
 [project.optional-dependencies]
 local = [
-    "nltk>=3.8.0",
-    "sumy>=0.11.0",
-    "gensim>=4.3.3",
-    "transformers>=4.30.0",
+    "transformers>=4.30.0,<5",
     "torch>=2.0.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "sentencepiece>=0.1.99",
     "protobuf>=3.20.0",
@@ -44,6 +39,11 @@ dev = [
     "pytest>=8.3.4",
     "pytest-cov>=6.0.0",
     "mypy>=1.13.0",
+    "playwright>=1.49.0",
+    "ruff>=0.8.0",
+]
+eval = [
+    "rouge-score>=0.1.2",
 ]
 
 [tool.pytest.ini_options]
@@ -53,34 +53,15 @@ addopts = "--cov=paper_summarizer --cov-report=term-missing --cov-fail-under=70"
 python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
-disallow_untyped_defs = false
 check_untyped_defs = true
 ignore_missing_imports = true
 
 
-[[tool.mypy.overrides]]
-module = [
-    "paper_summarizer.web.job_helpers",
-]
-disallow_untyped_defs = true
-warn_return_any = true
-
-# Modules with SQLAlchemy dynamic attribute access and other third-party
-# type issues not covered by ignore_missing_imports. Suppressed to keep
-# CI green without requiring sqlalchemy-stubs or manual type: ignore comments.
-[[tool.mypy.overrides]]
-module = [
-    "paper_summarizer.core.summarizer",
-    "paper_summarizer.web.validation",
-    "paper_summarizer.web.deps",
-    "paper_summarizer.web.worker",
-    "paper_summarizer.web.routes.html",
-    "paper_summarizer.web.routes.synthesis",
-    "paper_summarizer.web.routes.summaries",
-    "paper_summarizer.web.routes.evidence",
-]
-ignore_errors = true
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]
+# FastAPI declares dependencies as argument defaults.
+ignore = ["B008"]

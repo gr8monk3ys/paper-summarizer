@@ -26,7 +26,8 @@ def _get_settings(request: Request) -> dict[str, Any]:
         )
         request.app.state.settings = settings
         request.app.state.engine = engine
-    return request.app.state.settings
+    current: dict[str, Any] = request.app.state.settings
+    return current
 
 
 def _get_engine(request: Request):

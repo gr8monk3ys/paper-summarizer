@@ -27,8 +27,14 @@ class BatchSummaryItem(BaseModel):
     created_at: datetime
 
 
+class BatchFailure(BaseModel):
+    filename: str
+    error: str
+
+
 class BatchSummaryResponse(BaseModel):
     summaries: list[BatchSummaryItem]
+    failed: list[BatchFailure] = []
     model_info: ModelInfo
 
 

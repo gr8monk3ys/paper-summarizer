@@ -144,8 +144,9 @@ class RateLimiter:
                 key, self.config.requests, self.config.window_seconds
             )
         else:
-            allowed = backend.allow(
-                key, self.config.requests, self.config.window_seconds
+            # The redis client blocks, so keep it off the event loop.
+            allowed = await asyncio.to_thread(
+                backend.allow, key, self.config.requests, self.config.window_seconds
             )
         if allowed is None and self._fallback is not None:
             if isinstance(self._fallback, InMemoryBackend):

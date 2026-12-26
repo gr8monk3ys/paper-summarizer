@@ -48,8 +48,12 @@ class TestIntegration:
         """Test summarization from URL."""
         with (
             patch(
-                "paper_summarizer.core.summarizer.PaperSummarizer.summarize_from_url"
+                "paper_summarizer.core.summarizer.PaperSummarizer.summarize"
             ) as mock_summarize,
+            patch(
+                "paper_summarizer.web.routes.summaries.url_text",
+                return_value=TEST_DATA["sample_text"],
+            ),
             patch("paper_summarizer.web.routes.summaries.validate_url"),
         ):
             mock_summarize.return_value = TEST_DATA["sample_summary"]
@@ -57,7 +61,7 @@ class TestIntegration:
             data = {
                 "source_type": "url",
                 "url": TEST_DATA["sample_url"],
-                "model_type": ModelType.T5_SMALL.value,
+                "model_type": ModelType.DEEPSEEK.value,
                 "provider": ModelProvider.TOGETHER_AI.value,
                 "num_sentences": 3,
             }
@@ -76,7 +80,7 @@ class TestIntegration:
             data = {
                 "source_type": "text",
                 "text": TEST_DATA["sample_text"],
-                "model_type": ModelType.T5_SMALL.value,
+                "model_type": ModelType.DEEPSEEK.value,
                 "provider": ModelProvider.TOGETHER_AI.value,
                 "num_sentences": 3,
             }
@@ -88,12 +92,12 @@ class TestIntegration:
     def test_batch_processing_flow(self, client, test_files, auth_headers):
         """Test batch processing of multiple files."""
         with patch(
-            "paper_summarizer.core.summarizer.PaperSummarizer.summarize_from_file"
+            "paper_summarizer.core.summarizer.PaperSummarizer.summarize"
         ) as mock_summarize:
             mock_summarize.return_value = TEST_DATA["sample_summary"]
 
             data = {
-                "model_type": ModelType.T5_SMALL.value,
+                "model_type": ModelType.DEEPSEEK.value,
                 "provider": ModelProvider.TOGETHER_AI.value,
                 "num_sentences": "3",
             }

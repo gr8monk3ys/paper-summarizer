@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from io import BytesIO
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 from sqlmodel import select
@@ -12,6 +10,7 @@ from paper_summarizer.web.auth import get_current_user
 from paper_summarizer.web.db import get_session
 from paper_summarizer.web.deps import _get_engine
 from paper_summarizer.web.models import Summary, SummaryEvidence, User
+from paper_summarizer.web.pdf import build_pdf
 
 router = APIRouter()
 
@@ -35,69 +34,29 @@ def export_summary(
         ).all()
 
     if format == "md":
-        content = f"# Summary\n\n{row.summary}\n\n## Evidence\n"
+        markdown = f"# Summary\n\n{row.summary}\n\n## Evidence\n"
         if evidence:
-            content += "\n".join(
+            markdown += "\n".join(
                 [f"- **{item.claim}**: {item.evidence}" for item in evidence]
             )
         else:
-            content += "No evidence items."
+            markdown += "No evidence items."
         filename = f"summary_{summary_id}.md"
         headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
-        return PlainTextResponse(content, headers=headers)
+        return PlainTextResponse(markdown, headers=headers)
 
     if format == "pdf":
-        from reportlab.lib.pagesizes import letter
-        from reportlab.lib import colors
-        from reportlab.pdfgen import canvas
-
-        buffer = BytesIO()
-        pdf = canvas.Canvas(buffer, pagesize=letter)
-        width, height = letter
-        margin = 72
-        y = height - margin
-
-        pdf.setFont("Helvetica-Bold", 16)
-        pdf.drawString(margin, y, "Summary")
-        y -= 28
-        pdf.setFont("Helvetica", 11)
-
-        for line in row.summary.splitlines():
-            if y < margin:
-                pdf.showPage()
-                y = height - margin
-                pdf.setFont("Helvetica", 11)
-            pdf.drawString(margin, y, line[:110])
-            y -= 16
-
-        y -= 10
-        pdf.setStrokeColor(colors.HexColor("#f4b4a6"))
-        pdf.setLineWidth(1)
-        pdf.line(margin, y, width - margin, y)
-        y -= 16
-        pdf.setFont("Helvetica-Bold", 14)
-        pdf.drawString(margin, y, "Evidence")
-        y -= 20
-        pdf.setFont("Helvetica", 10)
-        if evidence:
-            for item in evidence:
-                wrapped = f"{item.claim}: {item.evidence}"
-                for line in wrapped.splitlines():
-                    if y < margin:
-                        pdf.showPage()
-                        y = height - margin
-                        pdf.setFont("Helvetica", 10)
-                    pdf.drawString(margin, y, line[:110])
-                    y -= 14
-        else:
-            pdf.drawString(margin, y, "No evidence items.")
-
-        pdf.save()
-        buffer.seek(0)
+        claims = [f"{item.claim}: {item.evidence}" for item in evidence]
+        content = build_pdf(
+            [
+                ("Summary", row.summary.splitlines()),
+                ("Evidence", claims or ["No evidence items."]),
+            ]
+        )
         headers = {
             "Content-Disposition": f'attachment; filename="summary_{summary_id}.pdf"'
         }
-        return Response(buffer.read(), media_type="application/pdf", headers=headers)
+        return Response(content, media_type="application/pdf", headers=headers)
 
     filename = f"summary_{summary_id}.txt"
     headers = {"Content-Disposition": f'attachment; filename="{filename}"'}

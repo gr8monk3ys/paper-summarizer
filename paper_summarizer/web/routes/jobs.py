@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import anyio
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -17,17 +18,23 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import JSONResponse
-from sqlmodel import select
+from starlette.concurrency import run_in_threadpool
 
 from paper_summarizer.core.summarizer import PaperSummarizer, ModelType, ModelProvider
+from paper_summarizer.core.text import read_document, url_text
 from paper_summarizer.web.auth import get_current_user
 from paper_summarizer.web.db import get_session
 from paper_summarizer.web.deps import _get_settings, _get_engine, _allowed_file
 from paper_summarizer.web.models import Job, JobStatus, Summary, User
-from paper_summarizer.web.job_helpers import complete_job, resolve_summary_options
+from paper_summarizer.web.job_helpers import (
+    complete_job,
+    http_error,
+    resolve_summary_options,
+)
+from paper_summarizer.web.summary_store import save_summary
 from paper_summarizer.web.validation import validate_upload, validate_url
 from paper_summarizer.web.schemas import (
+    BatchFailure,
     BatchSummaryItem,
     BatchSummaryResponse,
     JobCreateResponse,
@@ -72,12 +79,12 @@ def _run_summary_job(
             if not payload.url:
                 raise ValueError("URL is required")
             validate_url(payload.url)
-            summary = summarizer.summarize_from_url(payload.url, num_sentences)
+            source_text = url_text(payload.url)
             title: str | None = payload.url
         elif payload.source_type == "text":
             if not payload.text:
                 raise ValueError("Text is required")
-            summary = summarizer.summarize(payload.text, num_sentences, keep_citations)
+            source_text = payload.text
             title = (
                 payload.text.strip().splitlines()[0][:80]
                 if payload.text.strip()
@@ -86,8 +93,7 @@ def _run_summary_job(
         else:
             raise ValueError("Unsupported source type for background jobs")
 
-        if summary is None:
-            raise ValueError("Failed to generate summary")
+        summary = summarizer.summarize(source_text, num_sentences, keep_citations)
 
         summary_record = Summary(
             user_id=user_id,
@@ -99,10 +105,7 @@ def _run_summary_job(
             provider=provider,
             num_sentences=num_sentences,
         )
-        with get_session(engine) as session:
-            session.add(summary_record)
-            session.commit()
-            session.refresh(summary_record)
+        summary_record = save_summary(engine, summary_record, source_text)
 
         result_payload = {
             "summary_id": summary_record.id,
@@ -113,6 +116,11 @@ def _run_summary_job(
             job = session.get(Job, job_id)
             if job:
                 complete_job(session, job, result_json=json.dumps(result_payload))
+    except HTTPException as exc:
+        with get_session(engine) as session:
+            job = session.get(Job, job_id)
+            if job:
+                complete_job(session, job, error=str(exc.detail))
     except (ValueError, OSError, RuntimeError, TypeError) as exc:
         with get_session(engine) as session:
             job = session.get(Job, job_id)
@@ -140,10 +148,25 @@ async def create_summary_job(
         status=JobStatus.QUEUED,
         payload_json=json.dumps(payload.model_dump()),
     )
-    with get_session(engine) as session:
-        session.add(job)
-        session.commit()
-        session.refresh(job)
+
+    def save_job() -> None:
+        with get_session(engine) as session:
+            session.add(job)
+            session.commit()
+            session.refresh(job)
+
+    await run_in_threadpool(save_job)
+
+    async def run_here() -> None:
+        await anyio.to_thread.run_sync(
+            _run_summary_job,
+            job.id,
+            settings,
+            engine,
+            payload,
+            current_user.id,
+            limiter=request.app.state.summary_limiter,
+        )
 
     redis = getattr(request.app.state, "redis", None)
     if redis is not None:
@@ -154,23 +177,9 @@ async def create_summary_job(
                 "Failed to enqueue job %s to Redis, falling back to background task",
                 job.id,
             )
-            background_tasks.add_task(
-                _run_summary_job,
-                job.id,
-                settings,
-                engine,
-                payload,
-                current_user.id,
-            )
+            background_tasks.add_task(run_here)
     else:
-        background_tasks.add_task(
-            _run_summary_job,
-            job.id,
-            settings,
-            engine,
-            payload,
-            current_user.id,
-        )
+        background_tasks.add_task(run_here)
     return JobCreateResponse(job_id=job.id, status=job.status)
 
 
@@ -187,9 +196,11 @@ def get_job_status(
         if job.result_json:
             try:
                 result = json.loads(job.result_json)
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
                 logger.error("Corrupted result_json for job %s", job_id)
-                raise HTTPException(status_code=500, detail="Corrupted job result data")
+                raise HTTPException(
+                    status_code=500, detail="Corrupted job result data"
+                ) from exc
 
     return JobStatusResponse(
         job_id=job.id,
@@ -208,87 +219,93 @@ async def process_batch(
     num_sentences: int | None = Form(None),
     model_type: str | None = Form(None),
     provider: str | None = Form(None),
-    keep_citations: str = Form("false"),
+    keep_citations: bool = Form(False),
     current_user: User = Depends(get_current_user),
 ) -> BatchSummaryResponse:
-    """Handle batch processing requests."""
+    """Summarize several files. One bad file does not stop the others."""
     settings = _get_settings(request)
-    num_sentences = num_sentences or settings["DEFAULT_NUM_SENTENCES"]
-    model_type = model_type or settings["DEFAULT_MODEL"]
-    provider = provider or settings["DEFAULT_PROVIDER"]
-    keep_citations_flag = keep_citations.lower() == "true"
-    if provider == ModelProvider.LOCAL.value and not settings.get(
-        "LOCAL_MODELS_ENABLED", True
-    ):
-        raise HTTPException(status_code=400, detail="Local models are disabled")
+    engine = _get_engine(request)
 
     if not files:
         raise HTTPException(status_code=400, detail="No files provided")
-
     if len(files) > _MAX_BATCH_FILES:
         raise HTTPException(
             status_code=400,
             detail=f"Too many files: maximum is {_MAX_BATCH_FILES}, got {len(files)}",
         )
-
     try:
+        options = resolve_summary_options(
+            {
+                "num_sentences": num_sentences,
+                "model_type": model_type,
+                "provider": provider,
+                "keep_citations": keep_citations,
+            },
+            settings,
+        )
         summarizer = PaperSummarizer(
-            model_type=ModelType(model_type),
-            provider=ModelProvider(provider),
+            model_type=ModelType(options.model_type),
+            provider=ModelProvider(options.provider),
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise http_error(exc) from exc
+
+    def summarize_file(filename: str, contents: bytes) -> Summary:
+        if not _allowed_file(filename, settings):
+            raise ValueError("File type not allowed")
+        validate_upload(contents, filename, settings)
+        source_text = read_document(filename, contents)
+        summary = summarizer.summarize(
+            source_text, options.num_sentences, options.keep_citations
+        )
+        return save_summary(
+            engine,
+            Summary(
+                user_id=current_user.id,
+                title=Path(filename).stem,
+                source_type="file",
+                source_value=filename,
+                summary=summary,
+                model_type=options.model_type,
+                provider=options.provider,
+                num_sentences=options.num_sentences,
+            ),
+            source_text,
+        )
 
     summaries: list[BatchSummaryItem] = []
-    engine = _get_engine(request)
+    failed: list[BatchFailure] = []
     for upload in files:
-        if not upload.filename:
-            continue
-        if not _allowed_file(upload.filename, settings):
-            continue
-
-        filename = Path(upload.filename).name
-        filepath = settings["UPLOAD_FOLDER"] / filename
-        contents = await upload.read()
-        validate_upload(contents, filename, settings)
-        filepath.write_bytes(contents)
+        filename = Path(upload.filename or "unnamed").name
         try:
-            summary = summarizer.summarize_from_file(
-                str(filepath), num_sentences, keep_citations_flag
+            record = await anyio.to_thread.run_sync(
+                summarize_file,
+                filename,
+                await upload.read(),
+                limiter=request.app.state.summary_limiter,
             )
-            if summary:
-                summary_record = Summary(
-                    user_id=current_user.id,
-                    title=Path(filename).stem,
-                    source_type="file",
-                    source_value=filename,
-                    summary=summary,
-                    model_type=model_type,
-                    provider=provider,
-                    num_sentences=num_sentences,
+        except HTTPException as exc:
+            failed.append(BatchFailure(filename=filename, error=str(exc.detail)))
+        except ValueError as exc:
+            failed.append(BatchFailure(filename=filename, error=str(exc)))
+        else:
+            summaries.append(
+                BatchSummaryItem(
+                    filename=filename,
+                    summary=record.summary,
+                    summary_id=record.id,
+                    created_at=record.created_at,
                 )
-                with get_session(engine) as session:
-                    session.add(summary_record)
-                    session.commit()
-                    session.refresh(summary_record)
-                summaries.append(
-                    BatchSummaryItem(
-                        filename=filename,
-                        summary=summary_record.summary,
-                        summary_id=summary_record.id,
-                        created_at=summary_record.created_at,
-                    )
-                )
-        except ValueError:
-            continue
-        finally:
-            if filepath.exists():
-                filepath.unlink()
+            )
 
     if not summaries:
-        raise HTTPException(status_code=400, detail="No valid files processed")
+        reasons = "; ".join(f"{item.filename}: {item.error}" for item in failed)
+        raise HTTPException(
+            status_code=400, detail=f"No valid files processed ({reasons})"
+        )
 
     return BatchSummaryResponse(
         summaries=summaries,
-        model_info=ModelInfo(type=model_type, provider=provider),
+        failed=failed,
+        model_info=ModelInfo(type=options.model_type, provider=options.provider),
     )
