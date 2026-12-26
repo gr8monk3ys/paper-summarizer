@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt as pyjwt
 from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 import bcrypt
@@ -33,7 +33,7 @@ class LoginRequest(BaseModel):
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+bearer_scheme = HTTPBearer()
 
 # In-memory token blacklist. Tokens expire naturally after their TTL,
 # so this set won't grow unboundedly in practice.
@@ -113,13 +113,16 @@ def login(request: Request, payload: LoginRequest) -> dict:
     return {"access_token": token, "token_type": "bearer"}
 
 
-def get_current_user(request: Request, token: str = Depends(oauth2_scheme)) -> User:
+def get_current_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+) -> User:
     settings = _get_settings(request)
     client_ip = request.client.host if request.client else "unknown"
 
     try:
         payload = pyjwt.decode(
-            token,
+            credentials.credentials,
             settings["SECRET_KEY"],
             algorithms=["HS256"],
             options={"require": ["exp", "sub"]},

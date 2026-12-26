@@ -10,7 +10,7 @@ async function loadSummaries() {
         return;
     }
     const data = await response.json();
-    if (!data.summaries || data.summaries.length === 0) {
+    if (!data.items || data.items.length === 0) {
         container.textContent = '';
         const emptyP = document.createElement('p');
         emptyP.className = 'text-gray-500';
@@ -20,7 +20,7 @@ async function loadSummaries() {
     }
 
     container.textContent = '';
-    data.summaries.forEach(item => {
+    data.items.forEach(item => {
         const label = document.createElement('label');
         label.className = 'summary-card flex items-start gap-3';
 
@@ -39,7 +39,7 @@ async function loadSummaries() {
 
         const idDiv = document.createElement('div');
         idDiv.className = 'text-sm text-gray-500';
-        idDiv.textContent = 'ID: ' + item.id;
+        idDiv.textContent = new Date(item.created_at).toLocaleDateString();
         div.appendChild(idDiv);
 
         label.appendChild(div);
@@ -71,13 +71,13 @@ async function runSynthesis() {
     output.textContent = data.consensus;
     disagreements.textContent = data.disagreements && data.disagreements.length
         ? data.disagreements.join('\n')
-        : 'No major disagreements detected.';
+        : '';
     if (data.citations && data.citations.length) {
         citations.textContent = '';
-        data.citations.forEach(item => {
+        data.citations.forEach((item, index) => {
             const div = document.createElement('div');
             div.className = 'text-sm';
-            div.textContent = '[' + item.summary_id.slice(0, 8) + '] ' + (item.title || 'Untitled') + ' \u2014 ' + item.excerpt;
+            div.textContent = '[' + (index + 1) + '] ' + (item.title || 'Untitled') + ' \u2014 ' + item.excerpt;
             citations.appendChild(div);
         });
     } else {

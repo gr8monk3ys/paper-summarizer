@@ -2,11 +2,8 @@ async function fetchSummaries() {
     try {
         const response = await authFetch('/api/summaries');
         const data = await response.json();
-        if (data.summaries && data.summaries.length > 0) {
-            displaySummaries(data.summaries);
-        } else {
-            document.getElementById('emptyState').classList.remove('hidden');
-        }
+        displaySummaries(data.items);
+        document.getElementById('emptyState').classList.toggle('hidden', data.items.length > 0);
     } catch (error) {
         console.error('Failed to fetch summaries:', error);
     }
@@ -30,7 +27,7 @@ function displaySummaries(summaries) {
         card.appendChild(summaryP);
 
         const flexDiv = document.createElement('div');
-        flexDiv.className = 'flex justify-between items-center';
+        flexDiv.className = 'flex flex-wrap justify-between items-center gap-3';
 
         const dateSpan = document.createElement('span');
         dateSpan.className = 'text-sm text-gray-500';
@@ -40,12 +37,16 @@ function displaySummaries(summaries) {
         const buttonDiv = document.createElement('div');
         buttonDiv.className = 'flex gap-2';
 
-        const downloadBtn = document.createElement('button');
-        downloadBtn.dataset.action = 'download';
-        downloadBtn.dataset.id = summary.id;
-        downloadBtn.className = 'mr-2';
-        downloadBtn.textContent = 'Download';
-        buttonDiv.appendChild(downloadBtn);
+        ['txt', 'md', 'pdf'].forEach(format => {
+            const downloadBtn = document.createElement('button');
+            downloadBtn.dataset.action = 'download';
+            downloadBtn.dataset.id = summary.id;
+            downloadBtn.dataset.format = format;
+            downloadBtn.className = 'quiet-button';
+            downloadBtn.textContent = format.toUpperCase();
+            buttonDiv.appendChild(downloadBtn);
+        });
+
 
         const deleteBtn = document.createElement('button');
         deleteBtn.dataset.action = 'delete';
@@ -56,11 +57,6 @@ function displaySummaries(summaries) {
 
         flexDiv.appendChild(buttonDiv);
         card.appendChild(flexDiv);
-
-        const idP = document.createElement('p');
-        idP.className = 'text-xs text-gray-500 mt-3';
-        idP.textContent = 'ID: ' + summary.id;
-        card.appendChild(idP);
 
         list.appendChild(card);
     });
@@ -92,7 +88,17 @@ async function deleteSummary(id) {
     fetchSummaries();
 }
 
+function filterSummaries(query) {
+    const wanted = query.trim().toLowerCase();
+    document.querySelectorAll('#summaryList .summary-card').forEach(card => {
+        card.classList.toggle('hidden', !card.textContent.toLowerCase().includes(wanted));
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('search').addEventListener('input', event => {
+        filterSummaries(event.target.value);
+    });
     const list = document.getElementById('summaryList');
     if (list) {
         list.addEventListener('click', event => {
@@ -103,7 +109,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const action = button.dataset.action;
             const summaryId = button.dataset.id;
             if (action === 'download') {
-                downloadSummary(summaryId, 'txt');
+                downloadSummary(summaryId, button.dataset.format);
             }
             if (action === 'delete') {
                 deleteSummary(summaryId);

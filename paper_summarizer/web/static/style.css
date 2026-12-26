@@ -1,6 +1,7 @@
 /* Modernized UI theme */
 
 :root {
+    color-scheme: dark;
     --bg: #0f1217;
     --bg-accent: #131a24;
     --surface: #171f2b;
@@ -95,63 +96,6 @@ body.app-shell {
     max-width: 40rem;
 }
 
-.hero-metrics {
-    display: grid;
-    gap: 1rem;
-}
-
-.metric-card {
-    padding: 1rem 1.2rem;
-    border-radius: 16px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow);
-}
-
-.metric-label {
-    display: block;
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.16em;
-    color: var(--muted);
-}
-
-.metric-value {
-    display: block;
-    font-family: "Space Grotesk", sans-serif;
-    font-size: 1.1rem;
-    margin-top: 0.35rem;
-}
-
-.feature-grid {
-    display: grid;
-    gap: 1rem;
-    margin-bottom: 3rem;
-}
-
-@media (min-width: 768px) {
-    .feature-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-}
-
-.feature-card {
-    padding: 1.4rem;
-    border-radius: 18px;
-    background: var(--surface-strong);
-    border: 1px solid var(--border);
-}
-
-.feature-card h3 {
-    font-family: "Space Grotesk", sans-serif;
-    font-size: 1.1rem;
-    margin-bottom: 0.4rem;
-}
-
-.feature-card p {
-    color: var(--muted);
-}
-
 .synthesis-output {
     white-space: pre-line;
 }
@@ -226,6 +170,16 @@ body.app-shell {
     transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
+/* Tailwind's grey 500 is too dim to read on these dark panels. */
+.text-gray-500 {
+    color: var(--muted);
+}
+
+.form-input option {
+    background: var(--surface);
+    color: var(--text);
+}
+
 .form-textarea {
     min-height: 180px;
 }
@@ -239,53 +193,38 @@ body.app-shell {
     box-shadow: 0 0 0 3px rgba(255, 107, 74, 0.15);
 }
 
-.submit-button,
-.export-button {
+.submit-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0.7rem 1.6rem;
     border-radius: 999px;
     font-weight: 600;
+    white-space: nowrap;
     background: var(--accent);
     color: #1b0f0b;
     transition: transform 150ms ease, box-shadow 150ms ease;
 }
 
-.export-menu {
-    position: relative;
+.submit-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 12px 30px rgba(255, 107, 74, 0.3);
 }
 
-.export-menu-panel {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 8px);
-    background: var(--surface-strong);
+.submit-button:disabled {
+    opacity: 0.5;
+}
+
+.quiet-button {
+    padding: 0.35rem 0.9rem;
+    border-radius: 999px;
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 0.4rem;
-    min-width: 160px;
-    box-shadow: var(--shadow);
-    z-index: 20;
-}
-
-.export-menu-item {
-    display: block;
-    width: 100%;
-    text-align: left;
-    padding: 0.5rem 0.8rem;
-    border-radius: 10px;
+    font-size: 0.85rem;
     color: var(--text);
 }
 
-.export-menu-item:hover {
-    background: rgba(255, 255, 255, 0.06);
-}
-
-.submit-button:hover,
-.export-button:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 12px 30px rgba(255, 107, 74, 0.3);
+.quiet-button:hover {
+    background: var(--accent-soft);
 }
 
 .form-checkbox {
@@ -304,12 +243,8 @@ body.app-shell {
     animation: spin 1s linear infinite;
 }
 
-#loading-spinner {
-    display: none;
-}
-
 #error-message {
-    display: none;
+    white-space: pre-line;
     margin-top: 1.5rem;
     padding: 0.8rem 1rem;
     border-radius: 12px;

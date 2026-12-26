@@ -4,7 +4,7 @@ import json
 import uuid
 
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
 
 from paper_summarizer.core.summarizer import ModelType, ModelProvider
 from paper_summarizer.web.routes.jobs import _run_summary_job
@@ -19,8 +19,6 @@ def mock_summarizer():
     """Mock PaperSummarizer for job route tests."""
     mock_instance = Mock()
     mock_instance.summarize.return_value = TEST_DATA["sample_summary"]
-    mock_instance.summarize_from_url.return_value = TEST_DATA["sample_summary"]
-    mock_instance.summarize_from_file.return_value = TEST_DATA["sample_summary"]
     with patch("paper_summarizer.web.routes.jobs.PaperSummarizer") as mock_cls:
         mock_cls.return_value = mock_instance
         yield mock_cls
@@ -70,7 +68,13 @@ class TestCreateSummaryJob:
             "model_type": ModelType.T5_SMALL.value,
             "provider": ModelProvider.LOCAL.value,
         }
-        with patch("paper_summarizer.web.routes.jobs.validate_url"):
+        with (
+            patch("paper_summarizer.web.routes.jobs.validate_url"),
+            patch(
+                "paper_summarizer.web.routes.jobs.url_text",
+                return_value=TEST_DATA["sample_text"],
+            ),
+        ):
             response = client.post(
                 "/api/jobs/summarize", json=payload, headers=auth_headers
             )

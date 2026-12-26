@@ -30,6 +30,13 @@ class Summary(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class SummarySource(SQLModel, table=True):
+    """The text a summary was made from, so its claims can be checked later."""
+
+    summary_id: str = Field(foreign_key="summary.id", primary_key=True)
+    text: str
+
+
 class SummaryEvidence(SQLModel, table=True):
     id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
     summary_id: str = Field(foreign_key="summary.id", index=True)

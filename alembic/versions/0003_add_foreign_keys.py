@@ -16,6 +16,10 @@ branch_labels = None
 depends_on = None
 
 
+# 0001 never created a foreign key on summaryevidence, so there is none to drop.
+# An earlier version of this file tried to, and could not run on any database.
+
+
 def upgrade() -> None:
     with op.batch_alter_table("summary") as batch_op:
         batch_op.create_foreign_key(
@@ -36,7 +40,6 @@ def upgrade() -> None:
         )
 
     with op.batch_alter_table("summaryevidence") as batch_op:
-        batch_op.drop_constraint("fk_summaryevidence_summary_id", type_="foreignkey")
         batch_op.create_foreign_key(
             "fk_summaryevidence_summary_id",
             "summary",
@@ -49,12 +52,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     with op.batch_alter_table("summaryevidence") as batch_op:
         batch_op.drop_constraint("fk_summaryevidence_summary_id", type_="foreignkey")
-        batch_op.create_foreign_key(
-            "fk_summaryevidence_summary_id",
-            "summary",
-            ["summary_id"],
-            ["id"],
-        )
 
     with op.batch_alter_table("job") as batch_op:
         batch_op.drop_constraint("fk_job_user_id", type_="foreignkey")

@@ -2,9 +2,7 @@
 
 import asyncio
 import json
-import os
 import tempfile
-from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -112,14 +110,15 @@ def test_run_summary_job_text_success(mock_cls, db_setup):
 # ---------- 2. URL source – success path ----------
 
 
+@patch("paper_summarizer.web.worker.url_text", return_value="The paper's text.")
 @patch("paper_summarizer.web.worker.validate_url")
 @patch("paper_summarizer.web.worker.PaperSummarizer")
-def test_run_summary_job_url_success(mock_cls, mock_validate, db_setup):
+def test_run_summary_job_url_success(mock_cls, mock_validate, mock_text, db_setup):
     engine, settings = db_setup
     ctx = _make_ctx(engine, settings)
 
     mock_instance = MagicMock()
-    mock_instance.summarize_from_url.return_value = TEST_DATA["sample_summary"]
+    mock_instance.summarize.return_value = TEST_DATA["sample_summary"]
     mock_cls.return_value = mock_instance
 
     payload = {
@@ -140,9 +139,8 @@ def test_run_summary_job_url_success(mock_cls, mock_validate, db_setup):
     assert result["summary"] == TEST_DATA["sample_summary"]
 
     mock_validate.assert_called_once_with("https://example.com/paper.pdf")
-    mock_instance.summarize_from_url.assert_called_once_with(
-        "https://example.com/paper.pdf", 5
-    )
+    mock_text.assert_called_once_with("https://example.com/paper.pdf")
+    mock_instance.summarize.assert_called_once_with("The paper's text.", 5, False)
 
     # Verify Summary row
     with get_session(engine) as session:

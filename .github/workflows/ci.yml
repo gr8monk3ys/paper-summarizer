@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint
@@ -16,33 +19,84 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Set up Python
-        run: uv python install 3.11
-
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --frozen --python 3.11
 
-      - name: Run black
-        run: uv run black --check .
+      - name: Lint
+        run: uv run --no-sync ruff check .
 
-      - name: Run mypy
-        run: uv run mypy paper_summarizer/
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check .
+
+      - name: Check types
+        run: uv run --no-sync mypy paper_summarizer/
 
   test:
     name: Test
     runs-on: ubuntu-latest
-    needs: lint
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+      TEST_REDIS_URL: redis://localhost:6379/0
+      SCREENSHOT_DIR: screenshots
     steps:
       - uses: actions/checkout@v6
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Set up Python
-        run: uv python install 3.11
-
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --frozen --python 3.11
 
       - name: Run tests
-        run: uv run pytest -v --tb=short
+        run: |
+          mkdir -p screenshots
+          uv run --no-sync pytest -v --tb=short
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+
+  docker:
+    name: Docker Compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start the app, the worker and Redis
+        run: |
+          # No real key: the job below must reach the worker and fail there.
+          printf 'TOGETHER_API_KEY=none\nTOGETHER_BASE_URL=http://127.0.0.1:9/v1\n' > .env
+          docker compose up --build --detach
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 localhost:5000/health
+
+      - name: Run a queued job through the worker
+        run: |
+          post() { curl --fail-with-body -s -H "$auth" --json "$2" "localhost:5000$1"; }
+          auth="X-None: 1"
+          token=$(post /auth/register '{"email":"a@example.com","password":"password1"}' | jq -r .access_token)
+          auth="Authorization: Bearer $token"
+          id=$(post /api/jobs/summarize '{"source_type":"text","text":"A paper."}' | jq -r .job_id)
+          for _ in $(seq 30); do
+            job=$(curl -s -H "$auth" "localhost:5000/api/jobs/$id")
+            if [ "$(jq -r .status <<< "$job")" = failed ]; then break; fi
+            sleep 1
+          done
+          jq . <<< "$job"
+          jq -e '.error | contains("could not reach the service")' <<< "$job"
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs

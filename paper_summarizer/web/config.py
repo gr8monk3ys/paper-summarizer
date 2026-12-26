@@ -46,10 +46,10 @@ DEFAULT_SETTINGS = {
     ),
     "ALLOWED_EXTENSIONS": {"txt", "pdf", "md", "rst"},
     "DEFAULT_MODEL": os.getenv("DEFAULT_MODEL", "t5-small"),
-    "DEFAULT_PROVIDER": os.getenv("DEFAULT_PROVIDER", "local"),
     "DEFAULT_NUM_SENTENCES": int(os.getenv("DEFAULT_NUM_SENTENCES", "5")),
     "MIN_SENTENCES": int(os.getenv("MIN_SENTENCES", "1")),
     "MAX_SENTENCES": int(os.getenv("MAX_SENTENCES", "20")),
+    "SUMMARY_WORKERS": int(os.getenv("SUMMARY_WORKERS", "4")),
     "RATE_LIMIT_ENABLED": os.getenv("RATE_LIMIT_ENABLED", "true").lower() == "true",
     "RATE_LIMIT_PER_MINUTE": int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
     "RATE_LIMIT_WINDOW_SECONDS": int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60")),
@@ -71,7 +71,7 @@ def validate_settings(settings: dict) -> None:
     In production (APP_ENV=production):
       - SECRET_KEY must be explicitly set (non-empty).
       - DATABASE_URL must be set.
-      - TOGETHER_API_KEY env var must be set if DEFAULT_PROVIDER is 'together_ai'.
+      - TOGETHER_API_KEY env var must be set if DEFAULT_MODEL is DeepSeek.
     """
     app_env = settings.get("APP_ENV", "development")
     if app_env != "production":
@@ -85,11 +85,11 @@ def validate_settings(settings: dict) -> None:
     if not settings.get("DATABASE_URL"):
         raise ValueError("DATABASE_URL must be set in production (APP_ENV=production).")
 
-    if settings.get("DEFAULT_PROVIDER") == "together_ai":
+    if str(settings.get("DEFAULT_MODEL")).startswith("deepseek"):
         if not os.getenv("TOGETHER_API_KEY"):
             raise ValueError(
                 "TOGETHER_API_KEY environment variable must be set when "
-                "DEFAULT_PROVIDER is 'together_ai' in production."
+                "DEFAULT_MODEL is 'deepseek' in production."
             )
 
 

@@ -22,11 +22,20 @@ function enforceAuth() {
 
 async function authFetch(url, options = {}) {
     const token = getAuthToken();
+    if (!token && !isLoginPage()) {
+        window.location.href = '/login';
+        return new Promise(() => {}); // the page is on its way out
+    }
     const headers = options.headers ? { ...options.headers } : {};
     if (token) {
         headers['Authorization'] = `Bearer ${token}`;
     }
-    return fetch(url, { ...options, headers });
+    const response = await fetch(url, { ...options, headers });
+    if (response.status === 401 && !isLoginPage()) {
+        clearAuthToken();
+        window.location.href = '/login';
+    }
+    return response;
 }
 
 function setupAuthButton() {

@@ -12,24 +12,13 @@ def mock_summarizer():
     """Mock PaperSummarizer instance."""
     mock_instance = Mock()
     mock_instance.summarize.return_value = TEST_DATA["sample_summary"]
-    mock_instance.summarize_from_url.return_value = TEST_DATA["sample_summary"]
-    mock_instance.summarize_from_file.return_value = TEST_DATA["sample_summary"]
-    mock_instance.get_available_models.return_value = [
-        {
-            "name": "deepseek-r1",
-            "provider": "together_ai",
-            "description": "High-quality model",
-        },
-        {"name": "t5-small", "provider": "local", "description": "Fast local model"},
-    ]
     with (
         patch(
             "paper_summarizer.web.routes.summaries.PaperSummarizer"
         ) as mock_summaries,
-        patch("paper_summarizer.web.routes.html.PaperSummarizer") as mock_html,
         patch("paper_summarizer.web.routes.jobs.PaperSummarizer") as mock_jobs,
     ):
-        for m in (mock_summaries, mock_html, mock_jobs):
+        for m in (mock_summaries, mock_jobs):
             m.return_value = mock_instance
         yield mock_summaries
 
@@ -43,7 +32,7 @@ class TestRoutes:
         assert response.status_code == 200
         assert "Paper Summarizer" in response.text
 
-    def test_models_route(self, client, mock_summarizer):
+    def test_models_route(self, client):
         """Test getting available models."""
         response = client.get("/models")
         assert response.status_code == 200
@@ -57,10 +46,16 @@ class TestRoutes:
             "source_type": "url",
             "url": TEST_DATA["sample_url"],
             "num_sentences": 5,
-            "model_type": ModelType.DEEPSEEK_R1.value,
+            "model_type": ModelType.DEEPSEEK.value,
             "provider": ModelProvider.TOGETHER_AI.value,
         }
-        with patch("paper_summarizer.web.routes.summaries.validate_url"):
+        with (
+            patch("paper_summarizer.web.routes.summaries.validate_url"),
+            patch(
+                "paper_summarizer.web.routes.summaries.url_text",
+                return_value=TEST_DATA["sample_text"],
+            ),
+        ):
             response = client.post("/summarize", data=data, headers=auth_headers)
         assert response.status_code == 200
         data = response.json()
@@ -86,7 +81,7 @@ class TestRoutes:
             data = {
                 "source_type": "file",
                 "num_sentences": 5,
-                "model_type": ModelType.DEEPSEEK_R1.value,
+                "model_type": ModelType.DEEPSEEK.value,
                 "provider": ModelProvider.TOGETHER_AI.value,
             }
             files = {"file": ("test.txt", f, "text/plain")}

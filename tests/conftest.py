@@ -10,14 +10,15 @@ from fastapi.testclient import TestClient
 
 from paper_summarizer.web.app import create_app
 from tests.config import TEST_CONFIG, TEST_DATA
+from tests.together_stub import API_KEY, running_stub
 
 
 @pytest.fixture(autouse=True)
 def setup_test_env():
     """Set up test environment variables."""
-    # Set testing mode
-    os.environ["TESTING"] = "true"
     os.environ["TOGETHER_API_KEY"] = "test_key"
+    # A closed port: no test can reach the real service by accident.
+    os.environ["TOGETHER_BASE_URL"] = "http://127.0.0.1:9/v1"
 
     # Create temporary upload directory
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -26,8 +27,8 @@ def setup_test_env():
         yield
 
     # Clean up
-    os.environ.pop("TESTING", None)
     os.environ.pop("TOGETHER_API_KEY", None)
+    os.environ.pop("TOGETHER_BASE_URL", None)
 
 
 @pytest.fixture
@@ -67,16 +68,6 @@ def mock_summarizer():
 
 
 @pytest.fixture
-def mock_together_api():
-    """Mock Together AI API responses."""
-    with patch("together.Complete.create") as mock:
-        mock.return_value = {
-            "output": {"choices": [{"text": TEST_DATA["sample_summary"]}]}
-        }
-        yield mock
-
-
-@pytest.fixture
 def test_file():
     """Create a temporary test file."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
@@ -92,7 +83,7 @@ def test_files():
     """Create multiple temporary test files."""
     files = []
     try:
-        for i in range(3):
+        for _ in range(3):
             with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".txt", delete=False
             ) as f:
@@ -103,3 +94,12 @@ def test_files():
         for file in files:
             if file.exists():
                 file.unlink()
+
+
+@pytest.fixture
+def together(monkeypatch):
+    """Point the app at a local stand-in for Together AI."""
+    with running_stub() as stub:
+        monkeypatch.setenv("TOGETHER_API_KEY", API_KEY)
+        monkeypatch.setenv("TOGETHER_BASE_URL", stub.url)
+        yield stub

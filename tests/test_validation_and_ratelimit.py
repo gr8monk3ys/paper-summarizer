@@ -75,7 +75,7 @@ class TestValidateUrl:
     """Tests for the validate_url function."""
 
     @patch(
-        "paper_summarizer.web.validation.socket.getaddrinfo",
+        "paper_summarizer.core.fetch.socket.getaddrinfo",
         return_value=_public_addrinfo(),
     )
     def test_valid_https_url(self, mock_gai):
@@ -113,7 +113,7 @@ class TestValidateUrl:
         assert "not allowed" in exc_info.value.detail.lower()
 
     @patch(
-        "paper_summarizer.web.validation.socket.getaddrinfo",
+        "paper_summarizer.core.fetch.socket.getaddrinfo",
         side_effect=socket.gaierror("Name or service not known"),
     )
     def test_unresolvable_host(self, mock_gai):
@@ -123,7 +123,7 @@ class TestValidateUrl:
         assert "could not be resolved" in exc_info.value.detail
 
     @patch(
-        "paper_summarizer.web.validation.socket.getaddrinfo",
+        "paper_summarizer.core.fetch.socket.getaddrinfo",
         return_value=_public_addrinfo(host="192.168.1.1"),
     )
     def test_private_ip_rejected(self, mock_gai):

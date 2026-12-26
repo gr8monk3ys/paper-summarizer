@@ -44,20 +44,12 @@ def test_synthesize_heuristic_builds_consensus_and_citations() -> None:
     assert len(result.citations) == 2
 
 
-@patch("paper_summarizer.web.routes.synthesis.together.Complete.create")
-def test_synthesize_llm_parses_markdown_json(mock_create) -> None:
+@patch("paper_summarizer.web.routes.synthesis.deepseek.chat")
+def test_synthesize_llm_parses_json(mock_chat) -> None:
     rows = [_make_summary("s1", "Paper A", "A short summary.")]
-    mock_create.return_value = {
-        "output": {
-            "choices": [
-                {
-                    "text": '```json\n{"consensus": "Unified finding", "disagreements": []}\n```'
-                }
-            ]
-        }
-    }
+    mock_chat.return_value = '{"consensus": "Unified finding", "disagreements": []}'
 
-    result = _synthesize_llm(rows, api_key="dummy")
+    result = _synthesize_llm(rows)
 
     assert result.consensus == "Unified finding"
     assert result.disagreements == []

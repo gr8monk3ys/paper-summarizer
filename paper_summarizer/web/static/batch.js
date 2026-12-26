@@ -3,6 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!form) {
         return;
     }
+    applySavedDefaults(form);
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const formData = new FormData(form);
@@ -43,6 +44,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 resultsList.appendChild(resultDiv);
             });
+
+            if (data.failed.length) {
+                errorMessage.textContent = data.failed
+                    .map(item => `${item.filename}: ${item.error}`)
+                    .join('\n');
+                errorMessage.classList.remove('hidden');
+            }
 
             results.classList.remove('hidden');
         } catch (error) {

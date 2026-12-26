@@ -3,6 +3,7 @@
 import logging
 from contextlib import asynccontextmanager
 
+import anyio
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -49,6 +50,11 @@ def create_app(settings_overrides: dict | None = None) -> FastAPI:
         )
         app.state.settings = settings
         app.state.engine = engine
+        # Summaries get their own worker threads. When all are busy new summaries
+        # wait, while sign-in, library and health requests are still answered.
+        app.state.summary_limiter = anyio.CapacityLimiter(
+            int(settings["SUMMARY_WORKERS"])
+        )
         redis_url = str(settings.get("REDIS_URL", "")).strip()
         app.state.redis = None
         if redis_url:
@@ -59,7 +65,11 @@ def create_app(settings_overrides: dict | None = None) -> FastAPI:
             if app.state.redis is not None:
                 await app.state.redis.close()
 
-    app = FastAPI(title="Paper Summarizer", lifespan=lifespan)
+    # /docs is served by routes/html.py: FastAPI's own page needs an inline script,
+    # which the Content-Security-Policy blocks.
+    app = FastAPI(
+        title="Paper Summarizer", lifespan=lifespan, docs_url=None, redoc_url=None
+    )
 
     allowed_origins = []
     for o in str(settings.get("CORS_ALLOWED_ORIGINS", "")).split(","):

@@ -1,0 +1,58 @@
+name: T5
+
+# Downloads the real T5-small weights, so it runs only when model code changes.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/t5.yml
+      - paper_summarizer/core/**
+      - scripts/evaluate.py
+      - scripts/eval_papers.json
+      - tests/test_real_t5.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t5-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  t5:
+    name: Real T5-small
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --python 3.12 --group dev --group eval --extra local
+
+      - name: Tests with the real weights
+        run: uv run --no-sync pytest --no-cov -s tests/test_real_t5.py tests/test_long_papers.py
+        env:
+          RUN_REAL_T5: "1"
+
+      - name: Use the app in a browser
+        if: success() || failure()
+        run: |
+          mkdir -p screenshots
+          uv run --no-sync pytest --no-cov tests/test_browser.py
+        env:
+          BROWSER_MODEL: t5-small
+          SCREENSHOT_DIR: screenshots
+
+      - name: ROUGE on real papers
+        if: success() || failure()
+        run: |
+          uv run --no-sync python scripts/evaluate.py --output eval_results
+          cat eval_results/results.md >> "$GITHUB_STEP_SUMMARY"
+          cp scripts/eval_papers.json eval_results/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: t5
+          path: |
+            screenshots
+            eval_results

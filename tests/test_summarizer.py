@@ -1,207 +1,111 @@
-"""Unit tests for the PaperSummarizer class."""
+"""Unit tests for the PaperSummarizer class. The model itself is replaced."""
 
-import os
-import pytest
 import tempfile
 from pathlib import Path
-from unittest.mock import patch, MagicMock
-import httpx
-from paper_summarizer.core.summarizer import PaperSummarizer, ModelType, ModelProvider
+from unittest.mock import patch
+
+import pytest
+
+from paper_summarizer.core.fetch import Page
+from paper_summarizer.core.summarizer import ModelProvider, ModelType, PaperSummarizer
+from paper_summarizer.core.text import MAX_CHARS, remove_citations
 from tests.config import TEST_DATA
+
+SUMMARY = TEST_DATA["sample_summary"].strip()
 
 
 class TestPaperSummarizer:
     """Test cases for PaperSummarizer class."""
 
     @pytest.fixture
-    def summarizer(self):
-        """Create a test summarizer instance."""
-        try:
-            __import__("torch")
-        except Exception:
-            pytest.skip("torch is not available on this platform")
-        return PaperSummarizer(
-            model_type=ModelType.T5_SMALL, provider=ModelProvider.LOCAL
-        )
+    def seen(self):
+        """Replace DeepSeek with a stub, and collect the texts it is sent."""
+        texts = []
 
-    def test_initialization(self, summarizer):
-        """Test summarizer initialization."""
+        def chat(system, user, **kwargs):
+            texts.append(user)
+            return SUMMARY
+
+        with patch("paper_summarizer.core.summarizer.deepseek.chat", chat):
+            yield texts
+
+    @pytest.fixture
+    def summarizer(self, seen):
+        return PaperSummarizer(ModelType.DEEPSEEK)
+
+    def test_initialization(self):
+        summarizer = PaperSummarizer(ModelType.T5_SMALL, ModelProvider.LOCAL)
         assert summarizer.model_type == ModelType.T5_SMALL
         assert summarizer.provider == ModelProvider.LOCAL
 
-    def test_summarize_with_local_model(self, summarizer):
-        """Test summarization with local model."""
-        with patch.object(
-            summarizer,
-            "_summarize_local",
-            return_value=TEST_DATA["sample_summary"].strip(),
-        ):
-            text = TEST_DATA["sample_text"]
-            summary = summarizer.summarize(text, num_sentences=3)
-            assert summary == TEST_DATA["sample_summary"].strip()
+    def test_provider_follows_from_the_model(self):
+        summarizer = PaperSummarizer(ModelType.DEEPSEEK)
+        assert summarizer.provider == ModelProvider.TOGETHER_AI
 
-    def test_summarize_with_together_ai(self):
-        """Test summarization with Together AI."""
-        os.environ["TESTING"] = "true"
-        os.environ["TOGETHER_API_KEY"] = "test_key"
+    def test_old_model_name_still_works(self):
+        assert ModelType("deepseek-r1") is ModelType.DEEPSEEK
 
-        with patch("together.Complete.create") as mock_create:
-            mock_create.return_value = {
-                "output": {"choices": [{"text": TEST_DATA["sample_summary"].strip()}]}
-            }
+    @pytest.mark.parametrize(
+        "model, provider",
+        [
+            (ModelType.T5_SMALL, ModelProvider.TOGETHER_AI),
+            (ModelType.DEEPSEEK, ModelProvider.LOCAL),
+        ],
+    )
+    def test_model_on_a_provider_that_does_not_have_it(self, model, provider):
+        with pytest.raises(ValueError, match="runs on"):
+            PaperSummarizer(model, provider)
 
-            summarizer = PaperSummarizer(
-                model_type=ModelType.DEEPSEEK_R1, provider=ModelProvider.TOGETHER_AI
-            )
+    def test_summarize_with_deepseek(self, summarizer, seen):
+        assert summarizer.summarize(TEST_DATA["sample_text"], 3) == SUMMARY
+        assert seen == [TEST_DATA["sample_text"]]
 
-            text = TEST_DATA["sample_text"]
-            with patch.object(
-                summarizer,
-                "_summarize_together_ai",
-                return_value=TEST_DATA["sample_summary"].strip(),
-            ):
-                summary = summarizer.summarize(text, num_sentences=3)
-                assert summary == TEST_DATA["sample_summary"].strip()
+    def test_summarize_from_url(self, summarizer, seen):
+        page = Page(b"<p>The paper has a long first paragraph.</p>", "text/html", "")
+        with patch("paper_summarizer.core.text.fetch", return_value=page):
+            assert summarizer.summarize_from_url(TEST_DATA["sample_url"]) == SUMMARY
+        assert seen == ["The paper has a long first paragraph."]
 
-    def test_summarize_from_url(self, summarizer):
-        """Test summarization from URL."""
-        with patch("httpx.Client") as mock_client_cls:
-            mock_response = MagicMock()
-            mock_response.text = TEST_DATA["sample_text"]
-            mock_response.raise_for_status = MagicMock()
-            mock_ctx = MagicMock()
-            mock_ctx.__enter__ = MagicMock(return_value=mock_ctx)
-            mock_ctx.__exit__ = MagicMock(return_value=False)
-            mock_ctx.get.return_value = mock_response
-            mock_client_cls.return_value = mock_ctx
+    def test_summarize_from_file(self, summarizer, seen, test_file):
+        assert summarizer.summarize_from_file(str(test_file)) == SUMMARY
+        assert seen == [TEST_DATA["sample_text"]]
 
-            with patch.object(
-                summarizer,
-                "_summarize_local",
-                return_value=TEST_DATA["sample_summary"].strip(),
-            ):
-                summary = summarizer.summarize_from_url(TEST_DATA["sample_url"])
-                assert summary == TEST_DATA["sample_summary"].strip()
+    def test_citation_handling(self, summarizer, seen):
+        with_citations = TEST_DATA["text_with_citations"]
+        without_citations = TEST_DATA["text_without_citations"]
+        assert remove_citations(with_citations) == without_citations
 
-    def test_summarize_from_file(self, summarizer):
-        """Test summarization from file."""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
-            f.write(TEST_DATA["sample_text"])
-            file_path = Path(f.name)
+        summarizer.summarize(with_citations, keep_citations=True)
+        summarizer.summarize(with_citations, keep_citations=False)
+        assert seen == [with_citations, without_citations]
 
-        try:
-            with patch.object(
-                summarizer,
-                "_summarize_local",
-                return_value=TEST_DATA["sample_summary"].strip(),
-            ):
-                summary = summarizer.summarize_from_file(str(file_path))
-                assert summary == TEST_DATA["sample_summary"].strip()
-        finally:
-            if file_path.exists():
-                file_path.unlink()
-
-    def test_citation_handling(self, summarizer):
-        """Test citation handling."""
-        text_with_citations = TEST_DATA["text_with_citations"]
-        text_without_citations = TEST_DATA["text_without_citations"]
-
-        # Test citation removal
-        processed_text = summarizer._remove_citations(text_with_citations)
-        print("\nExpected:", repr(text_without_citations))
-        print("Got:", repr(processed_text))
-        assert " ".join(processed_text.split()) == " ".join(
-            text_without_citations.split()
-        )
-
-        # Test summarization with citations
-        with patch.object(
-            summarizer, "_summarize_local", return_value=TEST_DATA["sample_summary"]
-        ):
-            # Keep citations
-            summary = summarizer.summarize(text_with_citations, keep_citations=True)
-            assert summary == TEST_DATA["sample_summary"]
-
-            # Remove citations
-            summary = summarizer.summarize(text_with_citations, keep_citations=False)
-            assert summary == TEST_DATA["sample_summary"]
-
-    def test_file_format_handling(self, summarizer):
-        """Test handling of different file formats."""
-        # Test with unsupported format
-        with tempfile.NamedTemporaryFile(suffix=".xyz", delete=False) as temp_file:
-            temp_file.write(b"test content")
-            temp_file.flush()
-            file_path = temp_file.name
-
-        try:
-            with pytest.raises(ValueError):
-                summarizer.summarize_from_file(file_path)
-        finally:
-            if os.path.exists(file_path):
-                os.unlink(file_path)
-
-    def test_batch_processing(self, summarizer):
-        """Test batch processing capability."""
-        files = []
-        try:
-            # Create multiple test files
-            for i in range(3):
-                with tempfile.NamedTemporaryFile(
-                    mode="w", suffix=".txt", delete=False
-                ) as f:
-                    f.write(TEST_DATA["sample_text"])
-                    files.append(Path(f.name))
-
-            with patch.object(
-                summarizer,
-                "_summarize_local",
-                return_value=TEST_DATA["sample_summary"].strip(),
-            ):
-                summaries = []
-                for file in files:
-                    summary = summarizer.summarize_from_file(str(file))
-                    summaries.append(summary)
-
-                assert len(summaries) == len(files)
-                assert all(s == TEST_DATA["sample_summary"].strip() for s in summaries)
-        finally:
-            for file in files:
-                if file.exists():
-                    file.unlink()
+    def test_batch_processing(self, summarizer, test_files):
+        summaries = [summarizer.summarize_from_file(str(file)) for file in test_files]
+        assert summaries == [SUMMARY] * len(test_files)
 
     def test_error_handling(self, summarizer):
-        """Test error handling."""
-        # Test with invalid URL
-        with patch("httpx.Client") as mock_client_cls:
-            mock_ctx = MagicMock()
-            mock_ctx.__enter__ = MagicMock(return_value=mock_ctx)
-            mock_ctx.__exit__ = MagicMock(return_value=False)
-            mock_ctx.get.side_effect = httpx.ConnectError("Failed to fetch URL")
-            mock_client_cls.return_value = mock_ctx
-            with pytest.raises(ValueError, match="Connection failed for URL"):
-                summarizer.summarize_from_url("https://invalid-url.com")
-
-        # Test with invalid file path
         with pytest.raises(FileNotFoundError, match="File not found"):
             summarizer.summarize_from_file("nonexistent_file.txt")
-
-        # Test with invalid file format
-        with tempfile.NamedTemporaryFile(suffix=".xyz") as temp_file:
-            with pytest.raises(ValueError, match="Unsupported file format"):
-                summarizer.summarize_from_file(temp_file.name)
-
-        # Test with empty text
+        with (
+            tempfile.NamedTemporaryFile(suffix=".xyz") as temp_file,
+            pytest.raises(ValueError, match="Unsupported file format"),
+        ):
+            summarizer.summarize_from_file(temp_file.name)
         with pytest.raises(ValueError, match="Input text is empty"):
             summarizer.summarize("")
 
-    def test_model_configuration(self):
-        """Test model configuration."""
-        # Test with missing API key
-        os.environ.pop("TOGETHER_API_KEY", None)
-        os.environ.pop("TESTING", None)
+    def test_text_over_the_limit_is_refused_not_cut(self, summarizer, seen):
+        with pytest.raises(ValueError, match="too long"):
+            summarizer.summarize("a" * (MAX_CHARS + 1))
+        assert seen == []
 
-        with pytest.raises(ValueError):
-            PaperSummarizer(
-                model_type=ModelType.DEEPSEEK_R1, provider=ModelProvider.TOGETHER_AI
-            )
+    def test_missing_api_key(self, monkeypatch):
+        monkeypatch.delenv("TOGETHER_API_KEY")
+        with pytest.raises(ValueError, match="TOGETHER_API_KEY"):
+            PaperSummarizer(ModelType.DEEPSEEK)
+
+    def test_damaged_pdf_is_an_error_not_a_crash(self, summarizer, tmp_path: Path):
+        path = tmp_path / "broken.pdf"
+        path.write_bytes(b"%PDF-1.4 this is not a real document")
+        with pytest.raises(ValueError, match="PDF"):
+            summarizer.summarize_from_file(str(path))
