@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import math
+import re
+from collections import Counter
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from statistics import mean
+from typing import Any, TypeVar
 
 from paper_summarizer.core import deepseek, t5
 from paper_summarizer.core.text import (
@@ -42,7 +46,7 @@ PROVIDER_OF = {
 }
 
 
-# Tokens each part of a long paper is boiled down to before the parts are joined.
+# Room for two or three sentences about each part of a long paper.
 _PART_TOKENS = 80
 _SENTENCE_TOKENS = 45
 
@@ -134,27 +138,64 @@ class PaperSummarizer:
 def summarize_long(text: str, num_sentences: int, model: t5.T5) -> str:
     """Summarize a text that may be longer than the model's input limit.
 
-    The text is split into parts that fit. Each part is summarized. The part
-    summaries are then put, in order, into at most `num_sentences` groups, and each
-    group is summarized into its share of the sentences. So the last pages get a
-    share of the summary, as the first ones do.
+    T5 summarizes each part of the text. The parts are then put, in order, into at
+    most `num_sentences` groups, and each group gives its share of the sentences. So
+    the last pages compete for a place on the same terms as the first ones.
     """
     parts = split_to_fit(text, model.text_limit, model.count)
-    if len(parts) > 1:
-        parts = model.generate(parts, _PART_TOKENS)
-    groups = [" ".join(group) for group in _spread(parts, num_sentences)]
-    shares = [len(share) for share in _spread([""] * num_sentences, len(groups))]
-    summary = []
+    share = math.ceil(num_sentences / len(parts))
+    written = model.generate(parts, max(_PART_TOKENS, share * _SENTENCE_TOKENS))
+    candidates = [_finished_sentences(summary) for summary in written]
+    groups = [
+        [sentence for part in group for sentence in part]
+        for group in _spread(candidates, num_sentences)
+    ]
+    shares = [len(places) for places in _spread([0] * num_sentences, len(groups))]
+    return " ".join(_pick(groups, shares))
+
+
+def _finished_sentences(summary: str) -> list[str]:
+    """Split T5's output, without a last sentence that hit the length limit."""
+    sentences = split_sentences(summary)
+    if len(sentences) > 1 and not sentences[-1].endswith((".", "!", "?")):
+        sentences.pop()
+    return sentences
+
+
+def _pick(groups: list[list[str]], shares: list[int]) -> list[str]:
+    """Pick each group's best sentences, and keep them in the order of the paper.
+
+    This is SumBasic (Nenkova and Vanderwende, 2005). A sentence scores the average
+    frequency of its words. Words that were picked before count for much less, so the
+    summary does not repeat itself.
+    """
+    words = {
+        sentence: re.findall(r"\w{4,}", sentence.lower())
+        for group in groups
+        for sentence in group
+    }
+    counts = Counter(word for found in words.values() for word in found)
+    weight = {word: count / counts.total() for word, count in counts.items()}
+
+    def score(sentence: str) -> float:
+        return mean([weight[word] for word in words[sentence]] or [0.0])
+
+    picked = []
     for group, share in zip(groups, shares, strict=True):
-        # A group of a very long paper can still be over the limit: shorten it again.
-        while len(pieces := split_to_fit(group, model.text_limit, model.count)) > 1:
-            group = " ".join(model.generate(pieces, _PART_TOKENS))
-        sentences = split_sentences(model.generate(pieces, share * _SENTENCE_TOKENS)[0])
-        summary.extend(sentences[:share])
-    return " ".join(summary)
+        chosen: set[str] = set()
+        while len(chosen) < min(share, len(set(group))):
+            best = max((s for s in group if s not in chosen), key=score)
+            chosen.add(best)
+            for word in set(words[best]):
+                weight[word] **= 2
+        picked += sorted(chosen, key=group.index)
+    return picked
 
 
-def _spread(items: list[str], groups: int) -> list[list[str]]:
+T = TypeVar("T")
+
+
+def _spread(items: list[T], groups: int) -> list[list[T]]:
     """Deal items, in order, into at most `groups` runs of nearly equal length."""
     groups = min(groups, len(items))
     edges = [round(index * len(items) / groups) for index in range(groups + 1)]

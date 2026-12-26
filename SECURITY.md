@@ -24,11 +24,9 @@ Please include the following information in your report:
 
 ## Security Measures
 
-This project implements the following security measures:
-- Regular dependency updates via Dependabot
-- Code scanning for vulnerabilities
-- Secret scanning enabled
-- Protected branches with required reviews
+- URLs given by users are fetched only from public addresses. Every redirect is checked again, and the connection goes to the address that was checked (`paper_summarizer/core/fetch.py`, `tests/test_fetch.py`).
+- Pages are served with a Content-Security-Policy that allows no inline scripts.
+- Requests are rate limited, and sign-in is blocked after repeated failures.
 
 ## Disclosure Policy
 

@@ -59,6 +59,31 @@ def test_sentence_limit(sentences):
     assert 1 <= summary.count(".") <= sentences
 
 
+def test_the_summary_does_not_repeat_itself():
+    """The same page five times, then one that is about something else."""
+
+    class Reader(FakeT5):
+        def _one(self, text, max_tokens):
+            return (
+                "Noise fell by the road."
+                if "noise" in text
+                else "Trees cooled the yard. Children played outside for longer."
+            )
+
+    text = " ".join(["Trees grew. " * 200] * 5 + ["The noise was measured. " * 60])
+    summary = summarize_long(text, 3, Reader())
+    assert "Noise fell by the road." in summary
+    assert summary.count("Trees cooled the yard.") == 1
+
+
+def test_a_sentence_that_hit_the_length_limit_is_left_out():
+    class Cut(FakeT5):
+        def _one(self, text, max_tokens):
+            return "One full sentence. And then it"
+
+    assert summarize_long("Some text.", 5, Cut()) == "One full sentence."
+
+
 def test_short_text_takes_one_call():
     model = FakeT5()
     summarize_long("Only one short sentence.", 5, model)

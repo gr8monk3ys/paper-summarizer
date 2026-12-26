@@ -56,5 +56,8 @@ EXPOSE ${PORT}
 # Health check
 HEALTHCHECK CMD curl --fail http://localhost:${PORT}/health || exit 1
 
+# Run what was installed above; do not let `uv run` install dev packages at start
+ENV UV_NO_SYNC=1
+
 # Run FastAPI — uses shell form so $PORT is expanded at runtime
 CMD uv run uvicorn paper_summarizer.web.app:app --host 0.0.0.0 --port $PORT

@@ -122,7 +122,22 @@ def test_every_page(browser, together, tmp_path, name, width, height):
         page = browser.new_context(
             viewport={"width": width, "height": height}, base_url=url
         ).new_page()
-        page.on("console", lambda m: m.type == "error" and problems.append(m.text))
+        page.on(
+            "console",
+            lambda message: (
+                message.type == "error"
+                # Reported below, with the address.
+                and "Failed to load resource" not in message.text
+                and problems.append(message.text)
+            ),
+        )
+        page.on(
+            "response",
+            lambda response: (
+                response.status >= 400
+                and problems.append(f"{response.status} from {response.url}")
+            ),
+        )
         page.on("pageerror", lambda error: problems.append(str(error)))
 
         page.goto("/")
@@ -161,8 +176,7 @@ def test_every_page(browser, together, tmp_path, name, width, height):
         page.fill("#url", "http://169.254.169.254/latest/meta-data/")
         page.click("button[type=submit]")
         expect(page.locator("#error-message")).to_contain_text("not allowed")
-        # Chrome logs any 400 as an error. This one is what the test asked for.
-        problems[:] = [p for p in problems if "400 (Bad Request)" not in p]
+        problems.remove(f"400 from {url}/summarize")  # the one we asked for
         page.click(".tab-button[data-source=history]")
         expect(page.locator("#history-list .summary-card")).to_have_count(2)
 

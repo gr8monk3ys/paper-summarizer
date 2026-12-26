@@ -16,13 +16,14 @@ services:
     environment:
       - APP_ENV=development
       - LOCAL_MODELS_ENABLED=false
-      - DEFAULT_PROVIDER=together_ai
+      - DEFAULT_MODEL=deepseek
       - REDIS_URL=redis://redis:6379/0
       - METRICS_ENABLED=true
     env_file:
       - .env
     volumes:
       - uploads:/app/uploads
+      - data:/app/data
     restart: unless-stopped
     depends_on:
       - redis
@@ -42,7 +43,7 @@ services:
     environment:
       - APP_ENV=development
       - LOCAL_MODELS_ENABLED=false
-      - DEFAULT_PROVIDER=together_ai
+      - DEFAULT_MODEL=deepseek
       - REDIS_URL=redis://redis:6379/0
       - METRICS_ENABLED=true
     env_file:
@@ -63,7 +64,10 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - METRICS_ENABLED=true
       - LOCAL_MODELS_ENABLED=false
-      - DEFAULT_PROVIDER=together_ai
+      - DEFAULT_MODEL=deepseek
+    # The same SQLite file as the app, or the worker cannot see the queued jobs.
+    volumes:
+      - data:/app/data
     depends_on:
       - redis
     restart: unless-stopped
@@ -103,4 +107,5 @@ services:
 
 volumes:
   uploads:
+  data:
   redis:

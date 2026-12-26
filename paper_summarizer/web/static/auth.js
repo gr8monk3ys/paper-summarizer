@@ -22,6 +22,10 @@ function enforceAuth() {
 
 async function authFetch(url, options = {}) {
     const token = getAuthToken();
+    if (!token && !isLoginPage()) {
+        window.location.href = '/login';
+        return new Promise(() => {}); // the page is on its way out
+    }
     const headers = options.headers ? { ...options.headers } : {};
     if (token) {
         headers['Authorization'] = `Bearer ${token}`;

@@ -1,7 +1,7 @@
 """Measure summaries of real papers against their abstracts with ROUGE.
 
-The papers are open-access (CC BY) research articles from Europe PMC. Each system gets
-the body of the paper without its abstract, and is scored against the abstract.
+The papers are research articles from PLOS ONE, which publishes under CC BY. Each system
+gets the body of the paper without its abstract, and is scored against the abstract.
 
     uv run --extra local --group eval python scripts/evaluate.py
 
@@ -17,23 +17,25 @@ import random
 import time
 from pathlib import Path
 from statistics import mean
+from xml.etree import ElementTree
 
 import httpx
-from bs4 import BeautifulSoup
 from rouge_score.rouge_scorer import RougeScorer
 
 from paper_summarizer.core import t5
 from paper_summarizer.core.summarizer import PaperSummarizer, summarize_long
 from paper_summarizer.core.text import remove_citations, split_sentences, split_to_fit
 
-API = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+SEARCH = "https://api.plos.org/search"
+ARTICLE = "https://journals.plos.org/plosone/article/file"
 PAPERS = Path(__file__).with_name("eval_papers.json")
 SAMPLE_SIZE = 30
 QUERY = (
-    'JOURNAL:"PLoS One" AND OPEN_ACCESS:y AND LICENSE:"cc by" '
-    "AND FIRST_PDATE:[2024-03-04 TO 2024-03-08]"
+    'journal:"PLOS ONE" AND article_type:"Research Article" AND doc_type:full '
+    "AND publication_date:[2024-03-04T00:00:00Z TO 2024-03-08T23:59:59Z]"
 )
 SENTENCES = 5
+SKIPPED = {"fig", "table-wrap", "disp-formula", "supplementary-material"}
 METRICS = ["rouge1", "rouge2", "rougeL"]
 
 LEAD_3 = "First 3 sentences"
@@ -43,7 +45,7 @@ T5_WHOLE = "T5-small, whole paper (what the app does)"
 
 
 def get(client: httpx.Client, url: str, **params: str | int) -> httpx.Response:
-    """GET with retries: Europe PMC is often slow. Never skips a paper silently."""
+    """GET with retries: never skips a paper silently."""
     for attempt in range(6):
         try:
             response = client.get(url, params=params)
@@ -55,56 +57,64 @@ def get(client: httpx.Client, url: str, **params: str | int) -> httpx.Response:
     raise SystemExit(f"{url} did not answer")
 
 
-def load_paper(client: httpx.Client, pmcid: str) -> tuple[str, str] | None:
+def text_of(node: ElementTree.Element) -> str:
+    """Text of an element, without tables, figures and formulas."""
+    text = node.text or ""
+    for child in node:
+        text += "" if child.tag in SKIPPED else text_of(child)
+        text += child.tail or ""
+    return text
+
+
+def lines_of(node: ElementTree.Element) -> list[str]:
+    """Headings (marked with ##) and paragraphs, in order."""
+    lines = []
+    for child in node:
+        if child.tag in ("title", "p"):
+            line = " ".join(text_of(child).split())
+            lines.append(f"## {line}" if child.tag == "title" else line)
+        elif child.tag not in SKIPPED:
+            lines += lines_of(child)
+    return lines
+
+
+def load_paper(client: httpx.Client, doi: str) -> tuple[str, str] | None:
     """Return (abstract, body), or None if the article has no full text."""
-    response = get(client, f"{API}/{pmcid}/fullTextXML")
+    response = get(client, ARTICLE, id=doi, type="manuscript")
     if response.status_code != 200:
         return None
-    soup = BeautifulSoup(response.text, "html.parser")
-    abstract, body = soup.find("abstract"), soup.find("body")
-    if not abstract or not body:
+    root = ElementTree.fromstring(response.content)
+    abstract, body = root.find(".//abstract"), root.find(".//body")
+    if abstract is None or body is None:
         return None
-    for tag in body.find_all(
-        ["fig", "table-wrap", "disp-formula", "supplementary-material"]
-    ):
-        tag.decompose()
-    lines = [
-        ("## " if tag.name == "title" else "") + " ".join(tag.get_text().split())
-        for tag in body.find_all(["title", "p"])
-    ]
-    abstract_text = " ".join(
-        " ".join(tag.get_text().split()) for tag in abstract.find_all("p")
-    )
-    return abstract_text, "\n".join(lines)
+    sentences = [line for line in lines_of(abstract) if line[:2] != "##"]
+    return " ".join(sentences), "\n".join(lines_of(body))
 
 
 def select_papers(client: httpx.Client) -> list[dict[str, str]]:
-    """Take one week of PLOS ONE, sort by id, keep the first 30 research papers."""
+    """Take one week of PLOS ONE, sort by DOI, keep the first 30 research papers."""
     response = get(
         client,
-        f"{API}/search",
-        query=QUERY,
-        format="json",
-        resultType="core",
-        pageSize=200,
+        SEARCH,
+        q=QUERY,
+        fl="id,title,author",
+        sort="id asc",
+        rows=100,
+        wt="json",
     ).raise_for_status()
-    results = response.json()["resultList"]["result"]
     papers = []
-    for item in sorted(results, key=lambda item: item.get("pmcid", "")):
-        if "pmcid" not in item or item.get("license") != "cc by":
-            continue
-        loaded = load_paper(client, item["pmcid"])
+    for item in response.json()["response"]["docs"]:
+        loaded = load_paper(client, item["id"])
         if not loaded:
             continue
         abstract, body = loaded
         if len(abstract.split()) >= 100 and len(body.split()) >= 2000:
             papers.append(
                 {
-                    "pmcid": item["pmcid"],
+                    "doi": item["id"],
                     "title": item["title"],
-                    "authors": item.get("authorString", ""),
-                    "doi": item.get("doi", ""),
-                    "license": item["license"],
+                    "authors": ", ".join(item.get("author", [])),
+                    "license": "CC BY 4.0",
                 }
             )
         if len(papers) == SAMPLE_SIZE:
@@ -127,7 +137,9 @@ def main() -> None:
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
 
-    client = httpx.Client(timeout=60, follow_redirects=True)
+    client = httpx.Client(
+        timeout=60, follow_redirects=True, headers={"User-Agent": "paper-summarizer"}
+    )
     if not PAPERS.exists():
         PAPERS.write_text(json.dumps(select_papers(client), indent=2) + "\n")
         print(PAPERS.read_text())
@@ -138,9 +150,9 @@ def main() -> None:
     scores: dict[str, list[dict[str, float]]] = {}
     outputs = []
     for paper in papers:
-        loaded = load_paper(client, paper["pmcid"])
+        loaded = load_paper(client, paper["doi"])
         if not loaded:
-            raise SystemExit(f"{paper['pmcid']} has no full text any more")
+            raise SystemExit(f"{paper['doi']} has no full text any more")
         abstract, body = loaded
         plain = remove_citations(body)
         start = time.monotonic()
@@ -162,14 +174,14 @@ def main() -> None:
             )
         outputs.append(
             {
-                "pmcid": paper["pmcid"],
+                "doi": paper["doi"],
                 "body_tokens": model.count(plain),
                 "seconds": round(seconds, 1),
                 "abstract": abstract,
                 "summaries": summaries,
             }
         )
-        print(paper["pmcid"], outputs[-1]["body_tokens"], "tokens", f"{seconds:.0f}s")
+        print(paper["doi"], outputs[-1]["body_tokens"], "tokens", f"{seconds:.0f}s")
 
     table = [
         f"{len(papers)} papers, ROUGE F1 against the abstract (x100), mean",

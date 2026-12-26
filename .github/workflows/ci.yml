@@ -68,3 +68,35 @@ jobs:
         with:
           name: screenshots
           path: screenshots
+
+  docker:
+    name: Docker Compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start the app, the worker and Redis
+        run: |
+          # No real key: the job below must reach the worker and fail there.
+          printf 'TOGETHER_API_KEY=none\nTOGETHER_BASE_URL=http://127.0.0.1:9/v1\n' > .env
+          docker compose up --build --detach
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 localhost:5000/health
+
+      - name: Run a queued job through the worker
+        run: |
+          post() { curl --fail-with-body -s -H "$auth" --json "$2" "localhost:5000$1"; }
+          auth="X-None: 1"
+          token=$(post /auth/register '{"email":"a@example.com","password":"password1"}' | jq -r .access_token)
+          auth="Authorization: Bearer $token"
+          id=$(post /api/jobs/summarize '{"source_type":"text","text":"A paper."}' | jq -r .job_id)
+          for _ in $(seq 30); do
+            job=$(curl -s -H "$auth" "localhost:5000/api/jobs/$id")
+            if [ "$(jq -r .status <<< "$job")" = failed ]; then break; fi
+            sleep 1
+          done
+          jq . <<< "$job"
+          jq -e '.error | contains("could not reach the service")' <<< "$job"
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs
