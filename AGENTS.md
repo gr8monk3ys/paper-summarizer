@@ -7,7 +7,6 @@ Key paths:
 - `paper_summarizer/web/` hosts the FastAPI app (`app.py`), routes, auth, templates, and static assets.
 - `data/` stores the local SQLite database (`paper_summarizer.db`) for summaries.
 - `uploads/` is runtime storage for file uploads (also used by Docker volumes).
-- `public/` contains screenshots and marketing assets used in `README.md`.
 - `tests/` holds pytest suites and fixtures.
 
 ## Build, Test, and Development Commands
