@@ -19,3 +19,5 @@ build/
 run.bat
 .claude/settings.local.json
 node_modules/
+eval_results/
+screenshots/

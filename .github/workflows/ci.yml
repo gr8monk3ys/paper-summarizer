@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint
@@ -16,33 +19,52 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Set up Python
-        run: uv python install 3.11
-
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --frozen --python 3.11
 
-      - name: Run black
-        run: uv run black --check .
+      - name: Lint
+        run: uv run --no-sync ruff check .
 
-      - name: Run mypy
-        run: uv run mypy paper_summarizer/
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check .
+
+      - name: Check types
+        run: uv run --no-sync mypy paper_summarizer/
 
   test:
     name: Test
     runs-on: ubuntu-latest
-    needs: lint
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+      TEST_REDIS_URL: redis://localhost:6379/0
+      SCREENSHOT_DIR: screenshots
     steps:
       - uses: actions/checkout@v6
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
-      - name: Set up Python
-        run: uv python install 3.11
-
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --frozen --python 3.11
 
       - name: Run tests
-        run: uv run pytest -v --tb=short
+        run: |
+          mkdir -p screenshots
+          uv run --no-sync pytest -v --tb=short
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
