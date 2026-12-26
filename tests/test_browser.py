@@ -1,0 +1,155 @@
+"""Use the app in a real browser, at desktop and phone width.
+
+Needs Google Chrome. Skipped when there is none, except in CI. Pictures of each page
+go to $SCREENSHOT_DIR when it is set. Set BROWSER_MODEL=t5-small to use the real T5
+instead of the DeepSeek stub.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Error, expect, sync_playwright
+
+from paper_summarizer.web.pdf import build_pdf
+from tests.test_responsive import running_app
+
+PAPER = Path(__file__).with_name("sample_paper.md")
+MODEL = os.getenv("BROWSER_MODEL", "deepseek")
+SCREENSHOTS = os.getenv("SCREENSHOT_DIR")
+SUMMARY_TIMEOUT_MS = 180_000
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as playwright:
+        try:
+            chrome = playwright.chromium.launch(channel="chrome")
+        except Error as error:
+            if os.getenv("CI"):
+                raise
+            pytest.skip(f"no browser: {str(error).splitlines()[0]}")
+        yield chrome
+        chrome.close()
+
+
+@pytest.mark.parametrize(
+    "name, width, height", [("desktop", 1280, 800), ("phone", 390, 844)]
+)
+def test_every_page(browser, together, tmp_path, name, width, height):
+    problems = []
+
+    def check(page, label):
+        page.wait_for_load_state("networkidle")
+        if SCREENSHOTS:
+            path = Path(SCREENSHOTS) / f"{name}-{label}.png"
+            page.screenshot(path=path, full_page=True)
+        overflow = page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+        )
+        if overflow > 0:
+            problems.append(f"{label}: {overflow}px wider than the screen")
+
+    with running_app() as url:
+        page = browser.new_context(
+            viewport={"width": width, "height": height}, base_url=url
+        ).new_page()
+        page.on("console", lambda m: m.type == "error" and problems.append(m.text))
+        page.on("pageerror", lambda error: problems.append(str(error)))
+
+        page.goto("/")
+        page.wait_for_url("**/login")
+        check(page, "login")
+        page.fill("#auth-email", f"{name}@example.com")
+        page.fill("#auth-password", "password1")
+        page.click("#registerButton")
+        page.wait_for_url(url + "/")
+        check(page, "home")
+
+        # Pasted text, evidence, export
+        page.click("text=Text")
+        page.fill("#text", PAPER.read_text())
+        page.select_option("#model_type", MODEL)
+        page.click("button[type=submit]")
+        expect(page.locator("#result")).to_be_visible(timeout=SUMMARY_TIMEOUT_MS)
+        page.click("#generateEvidenceButton")
+        expect(page.locator("#evidence-list .summary-card").first).to_be_visible()
+        check(page, "summary")
+        with page.expect_download() as download:
+            page.click("#result button[data-format=pdf]")
+        assert download.value.path().read_bytes().startswith(b"%PDF")
+
+        # A PDF upload
+        pdf = tmp_path / "trees.pdf"
+        pdf.write_bytes(build_pdf([("Trees", PAPER.read_text().splitlines())]))
+        page.click(".tab-button[data-source=file]")
+        page.set_input_files("#file", pdf)
+        page.click("button[type=submit]")
+        expect(page.locator("#result")).to_be_hidden()
+        expect(page.locator("#result")).to_be_visible(timeout=SUMMARY_TIMEOUT_MS)
+
+        # An address the server must not visit
+        page.click(".tab-button[data-source=url]")
+        page.fill("#url", "http://169.254.169.254/latest/meta-data/")
+        page.click("button[type=submit]")
+        expect(page.locator("#error-message")).to_contain_text("not allowed")
+        problems = [p for p in problems if "400 (Bad Request)" not in p]
+        page.click(".tab-button[data-source=history]")
+        expect(page.locator("#history-list .summary-card")).to_have_count(2)
+
+        # A batch with one bad file
+        bad = tmp_path / "bad.pdf"
+        bad.write_bytes(b"not a pdf")
+        page.goto("/batch")
+        expect(page.locator("#model_type option")).to_have_count(2)
+        page.set_input_files("#files", [pdf, PAPER, bad])
+        page.select_option("#model_type", MODEL)
+        page.click("button[type=submit]")
+        expect(page.locator("#results-list .summary-card")).to_have_count(
+            2, timeout=SUMMARY_TIMEOUT_MS
+        )
+        expect(page.locator("#error-message")).to_contain_text("bad.pdf: Invalid PDF")
+        check(page, "batch")
+
+        page.goto("/library")
+        expect(page.locator("#summaryList .summary-card")).to_have_count(4)
+        check(page, "library")
+        page.fill("#search", "sample_paper")
+        expect(page.locator("#summaryList .summary-card:visible")).to_have_count(1)
+
+        page.goto("/synthesis")
+        page.locator("#summary-picker input").nth(0).check()
+        page.locator("#summary-picker input").nth(1).check()
+        page.click("#runSynthesisButton")
+        expect(page.locator("#synthesis-citations div")).to_have_count(2)
+        check(page, "synthesis")
+
+        # A saved default shows up on the home page
+        page.goto("/settings")
+        expect(page.locator("#defaultModel option")).to_have_count(2)
+        page.wait_for_load_state("networkidle")
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.select_option("#defaultModel", MODEL)
+        page.fill("#summaryLength", "3")
+        page.click("#saveSettingsButton")
+        check(page, "settings")
+        page.goto("/")
+        expect(page.locator("#num_sentences")).to_have_value("3")
+        expect(page.locator("#model_type")).to_have_value(MODEL)
+
+        for path in ("analytics", "archive"):
+            page.goto(f"/{path}")
+            check(page, path)
+
+        page.goto("/docs")
+        expect(page.locator(".opblock").first).to_be_visible()
+        check(page, "docs")
+
+        if width < 768:
+            page.goto("/")
+            page.click("#mobileMenuButton")
+            expect(page.locator("#mobileMenu")).to_be_visible()
+            check(page, "menu")
+        page.context.close()
+
+    assert problems == []

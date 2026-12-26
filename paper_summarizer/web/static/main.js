@@ -1,153 +1,85 @@
 function showError(message) {
     const errorDiv = document.getElementById('error-message');
-    if (!errorDiv) {
-        return;
-    }
     errorDiv.textContent = message;
-    errorDiv.style.display = 'block';
-    setTimeout(() => {
-        errorDiv.style.display = 'none';
-    }, 5000);
+    errorDiv.classList.remove('hidden');
 }
 
 function setLoading(isLoading) {
-    const spinner = document.getElementById('loading-spinner');
-    const submitButtons = document.querySelectorAll('button[type="submit"]');
-    if (spinner) {
-        spinner.style.display = isLoading ? 'block' : 'none';
+    document.getElementById('loading-spinner').classList.toggle('hidden', !isLoading);
+    document.querySelector('#summarize-form button[type="submit"]').disabled = isLoading;
+}
+
+function showSource(source) {
+    document.querySelectorAll('.tab-button').forEach(button => {
+        button.classList.toggle('active', button.dataset.source === source);
+    });
+    const isHistory = source === 'history';
+    document.getElementById('summarize-form').classList.toggle('hidden', isHistory);
+    document.getElementById('history-list').classList.toggle('hidden', !isHistory);
+    if (isHistory) {
+        loadHistory();
+        return;
     }
-    submitButtons.forEach(button => {
-        button.disabled = isLoading;
+    // Only the chosen pane's field is required and sent.
+    document.querySelectorAll('[data-pane]').forEach(pane => {
+        const active = pane.dataset.pane === source;
+        pane.classList.toggle('hidden', !active);
+        pane.querySelector('input, textarea').disabled = !active;
     });
 }
 
-// Form submission handlers
-document.addEventListener('DOMContentLoaded', function() {
-    const mobileMenuButton = document.querySelector('.mobile-menu-button');
-    const mobileMenu = document.getElementById('mobile-menu');
-    if (mobileMenuButton && mobileMenu) {
-        mobileMenuButton.addEventListener('click', () => {
-            mobileMenu.classList.toggle('hidden');
-            const expanded = mobileMenuButton.getAttribute('aria-expanded') === 'true';
-            mobileMenuButton.setAttribute('aria-expanded', String(!expanded));
-        });
-    }
+async function handleSubmit(event) {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    formData.set('source_type', document.querySelector('.tab-button.active').dataset.source);
+    const result = document.getElementById('result');
 
-    const commonOptionsTemplate = document.getElementById('common-options-template');
-    if (commonOptionsTemplate) {
-        document.querySelectorAll('.common-options').forEach(container => {
-            container.appendChild(commonOptionsTemplate.content.cloneNode(true));
-        });
-    }
-
-    // Handle form submissions
-    async function handleSubmit(event) {
-        event.preventDefault();
-        const form = event.target;
-        const formData = new FormData(form);
-        
-        try {
-            setLoading(true);
-            const response = await authFetch('/summarize', {
-                method: 'POST',
-                body: formData
-            });
-            
-            const data = await response.json();
-            
-            if (!response.ok) {
-                throw new Error(data.error || 'Failed to generate summary');
-            }
-            
-            document.getElementById('summary').textContent = data.summary;
-            const resultDiv = document.getElementById('result');
-            resultDiv.dataset.entryId = data.summary_id || '';
-            resultDiv.classList.remove('hidden');
-            resultDiv.classList.add('visible');
-            loadEvidence();
-        } catch (error) {
-            showError(error.message);
-            document.getElementById('result').classList.add('hidden');
-        } finally {
-            setLoading(false);
+    document.getElementById('error-message').classList.add('hidden');
+    result.classList.add('hidden');
+    setLoading(true);
+    try {
+        const response = await authFetch('/summarize', { method: 'POST', body: formData });
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || 'Failed to generate summary');
         }
+        document.getElementById('summary').textContent = data.summary;
+        result.dataset.entryId = data.summary_id;
+        result.classList.remove('hidden');
+        loadEvidence();
+    } catch (error) {
+        showError(error.message);
+    } finally {
+        setLoading(false);
     }
+}
 
-    // Add form submit handlers
-    document.querySelectorAll('form').forEach(form => {
-        form.addEventListener('submit', handleSubmit);
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('summarize-form');
+    form.addEventListener('submit', handleSubmit);
+    applySavedDefaults(form);
+
+    document.querySelectorAll('.tab-button').forEach(button => {
+        button.addEventListener('click', () => showSource(button.dataset.source));
     });
-
-    // Tab functionality
-    const tabButtons = document.querySelectorAll('.tab-button');
-    const inputSections = document.querySelectorAll('.input-section');
-
-    tabButtons.forEach(button => {
-        button.addEventListener('click', () => {
-            const target = button.dataset.target;
-            
-            // Update active tab button
-            tabButtons.forEach(btn => btn.classList.remove('active'));
-            button.classList.add('active');
-            
-            // Show/hide input sections
-            inputSections.forEach(section => {
-                if (section.id === target) {
-                    section.classList.remove('hidden');
-                } else {
-                    section.classList.add('hidden');
-                }
-            });
-
-            if (target === 'history-view') {
-                loadHistory();
-            }
-        });
-    });
-
-    const generateEvidenceButton = document.getElementById('generateEvidenceButton');
-    if (generateEvidenceButton) {
-        generateEvidenceButton.addEventListener('click', generateEvidence);
-    }
-    const addEvidenceButton = document.getElementById('addEvidenceButton');
-    if (addEvidenceButton) {
-        addEvidenceButton.addEventListener('click', addEvidence);
-    }
-    const exportMenuToggle = document.getElementById('exportMenuToggle');
-    if (exportMenuToggle) {
-        exportMenuToggle.addEventListener('click', toggleExportMenu);
-    }
-    document.querySelectorAll('[data-action=\"export-summary\"]').forEach(button => {
+    document.getElementById('generateEvidenceButton').addEventListener('click', generateEvidence);
+    document.getElementById('addEvidenceButton').addEventListener('click', addEvidence);
+    document.querySelectorAll('[data-action="export-summary"]').forEach(button => {
         button.addEventListener('click', () => exportSummary(button.dataset.format));
     });
-    const runSynthesisButton = document.getElementById('runSynthesisButton');
-    if (runSynthesisButton) {
-        runSynthesisButton.addEventListener('click', runSynthesis);
-    }
-    document.querySelectorAll('[data-action=\"export-synthesis\"]').forEach(button => {
-        button.addEventListener('click', () => exportSynthesis(button.dataset.format));
+    document.getElementById('evidence-list').addEventListener('click', event => {
+        const button = event.target.closest('button[data-action]');
+        if (!button) {
+            return;
+        }
+        const actions = {
+            edit: startEditEvidence,
+            delete: deleteEvidence,
+            save: saveEvidence,
+            cancel: cancelEditEvidence,
+        };
+        actions[button.dataset.action](button.dataset.id);
     });
-
-    const evidenceList = document.getElementById('evidence-list');
-    if (evidenceList) {
-        evidenceList.addEventListener('click', event => {
-            const button = event.target.closest('button[data-action]');
-            if (!button) {
-                return;
-            }
-            const action = button.dataset.action;
-            const evidenceId = button.dataset.id;
-            if (action === 'edit') {
-                startEditEvidence(evidenceId);
-            } else if (action === 'delete') {
-                deleteEvidence(evidenceId);
-            } else if (action === 'save') {
-                saveEvidence(evidenceId);
-            } else if (action === 'cancel') {
-                cancelEditEvidence(evidenceId);
-            }
-        });
-    }
 });
 
 // Export functionality
@@ -403,66 +335,6 @@ async function deleteEvidence(id) {
     loadEvidence();
 }
 
-async function runSynthesis() {
-    const input = document.getElementById('synthesis-ids');
-    const output = document.getElementById('synthesis-output');
-    if (!input || !output) {
-        return;
-    }
-    const ids = input.value.split(',').map(id => id.trim()).filter(Boolean);
-    if (!ids.length) {
-        output.textContent = 'Provide at least one summary ID.';
-        return;
-    }
-    const response = await authFetch('/api/summaries/synthesize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ summary_ids: ids })
-    });
-    if (!response.ok) {
-        output.textContent = 'Synthesis failed.';
-        return;
-    }
-    const data = await response.json();
-    output.textContent = data.consensus;
-}
-
-async function exportSynthesis(format = 'txt') {
-    const output = document.getElementById('synthesis-output');
-    if (!output || !output.textContent.trim()) {
-        showError('Run synthesis first.');
-        return;
-    }
-    const response = await authFetch(`/api/summaries/synthesize/export?format=${format}&consensus=${encodeURIComponent(output.textContent)}`);
-    if (!response.ok) {
-        showError('Failed to export synthesis.');
-        return;
-    }
-    const blob = await response.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    if (format === 'md') {
-        a.download = 'synthesis.md';
-    } else if (format === 'pdf') {
-        a.download = 'synthesis.pdf';
-    } else {
-        a.download = 'synthesis.txt';
-    }
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
-}
-
-function toggleExportMenu() {
-    const menu = document.getElementById('export-menu');
-    if (!menu) {
-        return;
-    }
-    menu.classList.toggle('hidden');
-}
-
 // History loading
 async function loadHistory() {
     const historyList = document.getElementById('history-list');
@@ -474,7 +346,7 @@ async function loadHistory() {
         const data = await response.json();
         historyList.textContent = '';
 
-        if (!data.summaries || data.summaries.length === 0) {
+        if (!data.items || data.items.length === 0) {
             const noSummP = document.createElement('p');
             noSummP.className = 'text-gray-500';
             noSummP.textContent = 'No summaries yet.';
@@ -482,7 +354,7 @@ async function loadHistory() {
             return;
         }
 
-        data.summaries.slice(0, 5).forEach(summary => {
+        data.items.slice(0, 5).forEach(summary => {
             const card = document.createElement('div');
             card.className = 'summary-card';
 
@@ -505,10 +377,3 @@ async function loadHistory() {
         historyList.appendChild(histFailP);
     }
 }
-
-// Load history on page load
-document.addEventListener('DOMContentLoaded', function() {
-    if (document.getElementById('history-view')) {
-        loadHistory();
-    }
-});

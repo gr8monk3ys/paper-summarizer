@@ -7,15 +7,6 @@
     <h1 class="section-title">Settings</h1>
     
     <div class="max-w-3xl mx-auto">
-        <div class="panel-shell mb-6">
-            <h2 class="text-xl font-semibold mb-2">Quick Start</h2>
-            <p class="text-sm text-gray-400 mb-4">Configure the basics so summaries are consistent across sessions.</p>
-            <ul class="space-y-2 text-sm text-gray-300">
-                <li>1. Choose a default model for new summaries.</li>
-                <li>2. Add a Together AI key to unlock cloud models.</li>
-                <li>3. Set your preferred summary length and citation handling.</li>
-            </ul>
-        </div>
         <!-- Model Settings -->
         <div class="panel-shell mb-6">
             <h2 class="text-xl font-semibold mb-4">Model Settings</h2>
@@ -69,18 +60,6 @@
             <h2 class="text-xl font-semibold mb-4">Storage Settings</h2>
             
             <div class="space-y-4">
-                <!-- Auto-save -->
-                <div class="flex items-center justify-between">
-                    <div>
-                        <label class="block text-sm font-medium text-gray-200">Auto-save Summaries</label>
-                        <p class="text-sm text-gray-500">Automatically save all generated summaries</p>
-                    </div>
-                    <label class="relative inline-flex items-center cursor-pointer">
-                        <input type="checkbox" id="autoSave" class="sr-only peer" checked>
-                        <div class="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-orange-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
-                    </label>
-                </div>
-                
                 <!-- Storage Usage -->
                 <div>
                     <label class="block text-sm font-medium text-gray-200 mb-2">Storage Usage</label>
@@ -110,7 +89,9 @@
     </div>
 </div>
 
-{% block scripts %}
-<script src="{{ request.url_for('static', path='settings.js') }}" defer></script>
 {% endblock %}
+
+{% block scripts %}
+<script src="{{ request.url_for('static', path='models.js') }}" defer></script>
+<script src="{{ request.url_for('static', path='settings.js') }}" defer></script>
 {% endblock %}

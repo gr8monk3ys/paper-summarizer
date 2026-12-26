@@ -14,14 +14,19 @@
             <form id="batch-form" class="space-y-6">
                 <div class="form-group">
                     <label for="files" class="block text-sm font-medium text-gray-200 mb-2">Upload Papers</label>
-                    <input type="file" id="files" name="files[]" multiple accept=".pdf,.txt,.docx" required
+                    <input type="file" id="files" name="files[]" multiple accept=".pdf,.txt,.md,.rst" required
                            class="form-file-input">
-                    <p class="mt-2 text-sm text-gray-500">Upload multiple papers (PDF, TXT, or DOCX)</p>
+                    <p class="mt-2 text-sm text-gray-500">Up to 20 PDF, TXT, MD or RST files, 16 MB in total</p>
+                </div>
+
+                <div class="form-group">
+                    <label for="model_type" class="block text-sm font-medium text-gray-200 mb-2">Model</label>
+                    <select id="model_type" name="model_type" class="form-input"></select>
                 </div>
 
                 <div class="form-group">
                     <label for="num_sentences" class="block text-sm font-medium text-gray-200 mb-2">Number of Sentences</label>
-                    <input type="number" id="num_sentences" name="num_sentences" min="1" max="10" value="5" required
+                    <input type="number" id="num_sentences" name="num_sentences" min="1" max="20" value="5" required
                            class="form-input">
                 </div>
 
@@ -29,7 +34,7 @@
                     <label class="block text-sm font-medium text-gray-200 mb-2">Options</label>
                     <div class="space-y-2">
                         <label class="inline-flex items-center">
-                            <input type="checkbox" name="keep_citations" class="form-checkbox">
+                            <input type="checkbox" name="keep_citations" value="true" class="form-checkbox">
                             <span class="ml-2">Keep Citations</span>
                         </label>
                     </div>
@@ -47,7 +52,7 @@
         <div id="loading-spinner" class="spinner hidden"></div>
 
         <!-- Error Message -->
-        <div class="error-message" id="error-message"></div>
+        <div class="error-message hidden" id="error-message" role="alert"></div>
 
         <!-- Results -->
         <div id="batch-results" class="hidden mt-8 space-y-6">
@@ -59,5 +64,6 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ request.url_for('static', path='models.js') }}" defer></script>
 <script src="{{ request.url_for('static', path='batch.js') }}" defer></script>
 {% endblock %}

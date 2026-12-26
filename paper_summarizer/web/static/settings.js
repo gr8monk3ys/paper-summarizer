@@ -1,28 +1,3 @@
-async function loadModels() {
-    try {
-        const response = await authFetch('/models');
-        const data = await response.json();
-
-        const select = document.getElementById('defaultModel');
-        Object.entries(data).forEach(([provider, models]) => {
-            const group = document.createElement('optgroup');
-            group.label = provider === 'together_ai' ? 'Cloud Models' : 'Local Models';
-
-            models.forEach(model => {
-                const option = document.createElement('option');
-                option.value = model.id;
-                option.text = `${model.name} - ${model.description}`;
-                group.appendChild(option);
-            });
-
-            select.appendChild(group);
-        });
-    } catch (error) {
-        console.error('Failed to load models:', error);
-    }
-}
-
-
 async function loadStorage() {
     try {
         const response = await authFetch('/api/storage');
@@ -54,7 +29,6 @@ async function loadSettings() {
         document.getElementById('summaryLength').value = settings.summaryLength;
         document.getElementById('summaryLengthValue').textContent = `${settings.summaryLength} sentences`;
         document.querySelector(`input[name="citations"][value="${settings.citationHandling}"]`).checked = true;
-        document.getElementById('autoSave').checked = settings.autoSave;
     } catch (error) {
         console.error('Failed to load settings:', error);
     }
@@ -74,7 +48,7 @@ async function saveSettings() {
         defaultModel: document.getElementById('defaultModel').value,
         summaryLength: parseInt(document.getElementById('summaryLength').value, 10),
         citationHandling: document.querySelector('input[name="citations"]:checked').value,
-        autoSave: document.getElementById('autoSave').checked
+        autoSave: true
     };
 
     try {
@@ -122,8 +96,8 @@ async function clearData() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    loadModels();
-    loadSettings();
+    // The saved model can only be selected once the list is filled.
+    fillModels(document.getElementById('defaultModel')).then(loadSettings);
     loadStorage();
     setupSlider();
 

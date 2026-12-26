@@ -26,7 +26,12 @@ async function authFetch(url, options = {}) {
     if (token) {
         headers['Authorization'] = `Bearer ${token}`;
     }
-    return fetch(url, { ...options, headers });
+    const response = await fetch(url, { ...options, headers });
+    if (response.status === 401 && !isLoginPage()) {
+        clearAuthToken();
+        window.location.href = '/login';
+    }
+    return response;
 }
 
 function setupAuthButton() {

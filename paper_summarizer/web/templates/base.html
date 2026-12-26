@@ -99,13 +99,7 @@
     <!-- Footer -->
     <footer class="footer-shell">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-            <div class="flex justify-between items-center">
-                <p class="text-sm text-gray-500"> 2025 Paper Summarizer. All rights reserved.</p>
-                <div class="flex space-x-6">
-                    <a href="/privacy" class="text-sm text-gray-500 hover:text-gray-200">Privacy Policy</a>
-                    <a href="/terms" class="text-sm text-gray-500 hover:text-gray-200">Terms of Service</a>
-                </div>
-            </div>
+            <p class="text-sm text-gray-500">Paper Summarizer. <a href="{{ request.url_for('docs') }}" class="underline hover:text-gray-200">API documentation</a></p>
         </div>
     </footer>
     
