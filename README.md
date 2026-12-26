@@ -17,7 +17,7 @@ There is no hosted instance.
 
 ## How good are the summaries?
 
-T5-small was measured on 30 open-access papers: the first 30 research articles, by DOI, that PLOS ONE published in one week of March 2024 ([list](scripts/eval_papers.json)). Each system read the paper without its abstract, and ROUGE counted how many words its summary shares with that abstract. The papers are 3,081 to 15,583 T5 tokens long.
+T5-small was measured on 30 open-access papers: the first 30 research articles, by DOI, that PLOS ONE published in one week of March 2024, leaving out any with an abstract under 100 words or a body under 2,000 ([list](scripts/eval_papers.json)). Each system read the paper without its abstract, and ROUGE counted how many words its summary shares with that abstract. The papers are 3,081 to 15,583 T5 tokens long.
 
 | System | ROUGE-1 | ROUGE-2 | ROUGE-L | Words |
 |---|---|---|---|---|
