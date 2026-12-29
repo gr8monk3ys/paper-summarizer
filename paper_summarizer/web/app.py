@@ -15,7 +15,7 @@ from .db import create_db_engine, init_db
 from .auth import router as auth_router
 from .middleware import MaxContentSizeMiddleware
 from .metrics import MetricsMiddleware, metrics_response
-from .observability import RequestLoggingMiddleware
+from .observability import RequestLoggingMiddleware, remove_private_data
 from .ratelimit import RateLimitConfig, RateLimiter, RateLimitMiddleware
 from .security import CSRFMiddleware, HTTPSRedirectMiddleware, SecurityHeadersMiddleware
 from .routes import router, STATIC_DIR
@@ -37,7 +37,14 @@ def create_app(settings_overrides: dict | None = None) -> FastAPI:
     sentry_dsn = str(settings.get("SENTRY_DSN", "")).strip()
     if sentry_dsn:
         sentry_sdk.init(
-            dsn=sentry_dsn, environment=str(settings.get("APP_ENV", "development"))
+            dsn=sentry_dsn,
+            environment=str(settings.get("APP_ENV", "development")),
+            # Local variables hold the raw request: sign-in token, cookies, paper
+            include_local_variables=False,
+            max_request_body_size="never",
+            # Log lines before an error name emails and IP addresses
+            max_breadcrumbs=0,
+            before_send=remove_private_data,
         )
 
     @asynccontextmanager

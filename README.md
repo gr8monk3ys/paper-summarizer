@@ -125,7 +125,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy paper_summari
 
 CI also runs the app on PostgreSQL, with a Redis worker, in Docker Compose, and in Chrome at desktop and phone width. A second workflow runs when the model code changes: it uses the real T5 weights and repeats the measurements above.
 
-Not covered by any test: the Prometheus and Grafana files in `ops/`, `railway.toml` and the Sentry setting.
+Not covered by any test: the Prometheus and Grafana files in `ops/` and `railway.toml`.
 
 ## License
 
