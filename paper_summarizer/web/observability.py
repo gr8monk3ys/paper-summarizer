@@ -7,6 +7,7 @@ import time
 import uuid
 
 from fastapi import Request
+from sentry_sdk.types import Event, Hint
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -33,3 +34,13 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         )
         response.headers["X-Request-ID"] = request_id
         return response
+
+
+def remove_private_data(event: Event, hint: Hint) -> Event:
+    """Keep only the method and address of the request in a Sentry report."""
+    request = event.get("request", {})
+    event["request"] = {k: request[k] for k in ("method", "url") if k in request}
+    for error in event.get("exception", {}).get("values", []):
+        # PostgreSQL repeats the row's values on its DETAIL line
+        error["value"] = str(error.get("value", "")).split("\nDETAIL:")[0]
+    return event

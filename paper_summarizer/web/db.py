@@ -9,6 +9,7 @@ from sqlmodel import Session, SQLModel, create_engine
 
 
 def create_db_engine(database_url: str):
+    # hide_parameters – keep emails, password hashes and papers out of error messages
     if database_url.startswith("sqlite"):
         # SQLite: keep single-threaded safety; limit pool to 1 since SQLite
         # does not handle concurrent writes well.
@@ -16,6 +17,7 @@ def create_db_engine(database_url: str):
             database_url,
             connect_args={"check_same_thread": False},
             pool_size=1,
+            hide_parameters=True,
         )
 
     # PostgreSQL / other databases: configure connection pool for concurrency.
@@ -31,6 +33,7 @@ def create_db_engine(database_url: str):
         pool_timeout=30,
         pool_recycle=1800,
         pool_pre_ping=True,
+        hide_parameters=True,
     )
 
 
