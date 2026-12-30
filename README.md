@@ -2,7 +2,9 @@
 
 A web app and API that summarizes research papers. Give it text, a file or a link. It writes a summary with T5-small on your own machine or with DeepSeek over the network, then finds the sentence in the paper that backs each claim.
 
-There is no hosted instance.
+A small model can't read a long paper. T5 takes in about a page at a time and ignores the rest. This app splits the paper, summarizes every part and picks sentences from the whole of it, which lifts ROUGE-1 from 19.0 to 27.8 on 30 real papers. [The measurement](#how-good-are-the-summaries) has the details and the limits.
+
+There is no hosted instance, so you run it yourself.
 
 ## What it does
 
@@ -14,27 +16,6 @@ There is no hosted instance.
 - **Compare papers:** with a DeepSeek key, the model says what your saved papers agree and disagree on. Without one you get each paper's first sentence, the words they share and the words only one of them uses.
 - **Export:** a summary with its evidence as TXT, Markdown or PDF, and your whole library as JSON, which can be imported again. PDF exports use a Latin font, so other scripts do not come out.
 - **Accounts:** each user signs in and sees only their own summaries. The text of each paper is stored with its summary, so that evidence can quote it.
-
-## How good are the summaries?
-
-T5-small was measured on 30 open-access papers: the first 30 research articles, by DOI, that PLOS ONE published in one week of March 2024, leaving out any with an abstract under 100 words or a body under 2,000 ([list](scripts/eval_papers.json)). Each system read the paper without its abstract, and ROUGE counted how many words its summary shares with that abstract. The papers are 3,081 to 15,583 T5 tokens long.
-
-| System | ROUGE-1 | ROUGE-2 | ROUGE-L | Words |
-|---|---|---|---|---|
-| First 3 sentences of the paper | 20.7 | 5.6 | 12.8 | 69 |
-| The start of the paper, cut to the length of T5's summary | 24.1 | 6.6 | 14.2 | 83 |
-| T5-small on the first 512 tokens only | 19.0 | 4.6 | 12.2 | 58 |
-| **T5-small on the whole paper (this app)** | **27.8** | **8.6** | **16.4** | 83 |
-
-These are mean F1 scores times 100, for five-sentence summaries. The app beats the first three sentences by 7.0 points of ROUGE-1 (95% interval 3.7 to 10.4) and a start of equal length by 3.7 (1.0 to 6.2). It took 23 seconds per paper on a GitHub Actions runner without a GPU. To repeat it:
-
-```bash
-uv run --extra local --group eval python scripts/evaluate.py
-```
-
-ROUGE counts shared words. It does not check facts, and T5-small is a small model from 2019 that gets some wrong: in one test it turned "two noise meters failed" into "noise meters failed". Check a summary against the evidence before you rely on it.
-
-DeepSeek was not measured. The code follows Together AI's published API and is tested against a local stub that enforces its request and response format, but **the real service has never been called from this version**, because no API key was available.
 
 ## Run it
 
@@ -51,6 +32,9 @@ Open http://localhost:5000 and create an account. The first T5 summary downloads
 
 For DeepSeek, set `TOGETHER_API_KEY` before you start the app.
 
+<details>
+<summary>Settings</summary>
+
 | Variable | Default | What it does |
 |---|---|---|
 | `TOGETHER_API_KEY` | none | Turns DeepSeek on |
@@ -64,6 +48,11 @@ For DeepSeek, set `TOGETHER_API_KEY` before you start the app.
 | `REDIS_URL` | none | Sends background jobs to a separate worker |
 
 [.env.example](.env.example) lists the rest.
+
+</details>
+
+<details>
+<summary>Docker, PostgreSQL, background jobs and backup</summary>
 
 ### With Docker
 
@@ -95,6 +84,29 @@ uv run arq paper_summarizer.web.worker.WorkerSettings
 ```bash
 uv run python scripts/backup_db.py --keep 10   # SQLite only
 ```
+
+</details>
+
+## How good are the summaries?
+
+T5-small was measured on 30 open-access papers: the first 30 research articles, by DOI, that PLOS ONE published in one week of March 2024, leaving out any with an abstract under 100 words or a body under 2,000 ([list](scripts/eval_papers.json)). Each system read the paper without its abstract, and ROUGE counted how many words its summary shares with that abstract. The papers are 3,081 to 15,583 T5 tokens long.
+
+| System | ROUGE-1 | ROUGE-2 | ROUGE-L | Words |
+|---|---|---|---|---|
+| First 3 sentences of the paper | 20.7 | 5.6 | 12.8 | 69 |
+| The start of the paper, cut to the length of T5's summary | 24.1 | 6.6 | 14.2 | 83 |
+| T5-small on the first 512 tokens only | 19.0 | 4.6 | 12.2 | 58 |
+| **T5-small on the whole paper (this app)** | **27.8** | **8.6** | **16.4** | 83 |
+
+These are mean F1 scores times 100, for five-sentence summaries. The app beats the first three sentences by 7.0 points of ROUGE-1 (95% interval 3.7 to 10.4) and a start of equal length by 3.7 (1.0 to 6.2). It took 23 seconds per paper on a GitHub Actions runner without a GPU. To repeat it:
+
+```bash
+uv run --extra local --group eval python scripts/evaluate.py
+```
+
+ROUGE counts shared words. It does not check facts, and T5-small is a small model from 2019 that gets some wrong: in one test it turned "two noise meters failed" into "noise meters failed". Check a summary against the evidence before you rely on it.
+
+DeepSeek was not measured. The code follows Together AI's published API and is tested against a local stub that enforces its request and response format, but **the real service has never been called from this version**, because no API key was available.
 
 ## API
 
@@ -129,4 +141,4 @@ Not covered by any test: the Prometheus and Grafana files in `ops/` and `railway
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+GPL-3.0. See [LICENSE](LICENSE).
